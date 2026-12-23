@@ -1,0 +1,62 @@
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+
+# Python
+.venv/
+backend/.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+backend/openapi.json
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Frontend
+node_modules/
+frontend/node_modules/
+dist/
+frontend/dist/
+.vite/
+frontend/.vite/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Local documents, databases, and execution scratch
+backend/data/
+data/
+uploads/
+work/
+tmp/
+.postgres/
+pgdata/
+*.dump
+*.sql.gz
+.superpowers/
+.worktrees/
+worktrees/
+*.log
+
+# OS/editor personal state
+.DS_Store
+Thumbs.db
+.idea/
+
+# Internal project material (kept locally, excluded from public release)
+AGENT/
+docs/superpowers/
+docs/2026-12-04-orca-team.md
+docs/2026-12-04-thiet-ke-web-trac-nghiem.md
+docs/2026-12-05-handoff.md
+docs/2026-12-07-handoff.md
+docs/2026-12-10-handoff.md
+docs/import-evaluation.md

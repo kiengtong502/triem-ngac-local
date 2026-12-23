@@ -1,0 +1,146 @@
+/* Design tokens theo prototype ui-selected-integrated:
+   - Light: Đá phiến & Cobalt (#F8FAFC / #FFFFFF / #F1F5F9 / #0F172A / #1D4ED8)
+   - Dark: Đen trung tính (#0B0B0C / #141415 / #1D1D1F / #F5F5F5 / #2563EB), không pha xanh, không glow/shadow */
+:root,
+[data-theme='light'],
+[data-mode='light'] {
+  color-scheme: light;
+
+  --font-body: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  --font-sans: var(--font-body);
+  --font-mono: var(--font-sans);
+
+  --r-sm: 8px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-pill: 999px;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ux-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --shell-time: 240ms;
+  --control-time: 160ms;
+  --menu-time: 180ms;
+
+  --bg: #F8FAFC;
+  --surface: #FFFFFF;
+  --surface-2: #F1F5F9;
+  --border: #CBD5E1;
+  --border-strong: #94A3B8;
+
+  --text: #0F172A;
+  --text-2: #475569;
+  --text-muted: #64748B;
+
+  --primary: #1D4ED8;
+  --primary-hover: #1E40AF;
+  --on-primary: #FFFFFF;
+  --primary-soft: #DBEAFE;
+
+  --ok: #15803D;
+  --ok-soft: #DCFCE7;
+  --warn: #B45309;
+  --warn-soft: #FEF3C7;
+  --danger: #DC2626;
+  --danger-soft: #FEE2E2;
+
+  --shadow: none;
+  --backdrop: rgba(15, 23, 42, 0.45);
+
+  /* Compatibility aliases cho các trang Đợt 2–3 chưa dựng lại */
+  --paper: #FFFFFF;
+  --bg-canvas: var(--bg);
+  --bg-surface: var(--surface);
+  --bg-subtle: var(--surface-2);
+  --bg-hover: var(--surface-2);
+  --bg-overlay: var(--backdrop);
+  --text-primary: var(--text);
+  --text-secondary: var(--text-2);
+  --accent: var(--primary);
+  --accent-hover: var(--primary-hover);
+  --accent-on: var(--on-primary);
+  --accent-soft: var(--primary-soft);
+  --ok-fg: var(--ok);
+  --ok-bg: var(--ok-soft);
+  --ok-border: transparent;
+  --warn-fg: var(--warn);
+  --warn-bg: var(--warn-soft);
+  --warn-border: var(--border-strong);
+  --err: var(--danger);
+  --err-fg: var(--danger);
+  --err-bg: var(--danger-soft);
+  --err-border: transparent;
+  --radius-sm: var(--r-sm);
+  --radius-md: var(--r-md);
+  --radius-lg: var(--r-lg);
+  --shadow-sm: none;
+  --shadow-drawer: none;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+
+  --r-xl: 48px;
+
+  --footer-bg: #0F172A;
+  --footer-surface: #1E293B;
+  --footer-text: #F8FAFC;
+  --footer-text-2: #CBD5E1;
+  --footer-border: rgba(248, 250, 252, 0.14);
+  --footer-link-hover: #FFFFFF;
+
+  --home-max: 1120px;
+  --home-wave-bg: var(--surface);
+  --home-paper-tint: var(--surface-2);
+
+  --topbar-height: 56px;
+  --touch: 44px;
+  --ease-standard: var(--ease);
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+}
+
+[data-theme='dark'],
+[data-mode='dark'] {
+  color-scheme: dark;
+
+  --bg: #0B0B0C;
+  --surface: #141415;
+  --surface-2: #1D1D1F;
+  --border: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.20);
+
+  --text: #F5F5F5;
+  --text-2: #A1A1A1;
+  --text-muted: #8C8C8C;
+
+  --primary: #2563EB;
+  --primary-hover: #3B82F6;
+  --on-primary: #FFFFFF;
+  --primary-soft: rgba(37, 99, 235, 0.18);
+
+  --ok: #4ADE80;
+  --ok-soft: rgba(74, 222, 128, 0.14);
+  --warn: #FBBF24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
+  --danger: #F87171;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+
+  --shadow: none;
+  --backdrop: rgba(0, 0, 0, 0.65);
+
+  --footer-bg: #141415;
+  --footer-surface: #1D1D1F;
+  --footer-text: #F5F5F5;
+  --footer-text-2: #A1A1A1;
+  --footer-border: rgba(255, 255, 255, 0.10);
+  --footer-link-hover: #FFFFFF;
+}

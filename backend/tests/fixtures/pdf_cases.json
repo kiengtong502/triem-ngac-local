@@ -1,0 +1,14 @@
+{
+  "mixed": {
+    "chapters": ["Chương 1. Kiểm thử", "Phần II. Tô sáng"],
+    "numbers": ["1", "2", "1", "2"],
+    "choice_counts": [3, 3, 4, 5],
+    "correct_labels": ["C", null, "A", "B"],
+    "answer_entries": [["Chương 1. Kiểm thử", "1", "C"]],
+    "explanation_fragments": ["Câu 2 và A.", "Đoạn tiếp theo", "Câu 2 được nhắc lại", "A. là ký hiệu", "Kết thúc lời giải"]
+  },
+  "blank": "pdf_no_text_layer",
+  "scan": "pdf_no_text_layer",
+  "encrypted": "pdf_encrypted",
+  "corrupted": "pdf_corrupted"
+}

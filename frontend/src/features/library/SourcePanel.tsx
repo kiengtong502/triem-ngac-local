@@ -1,0 +1,176 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { apiUrl } from '../../api/baseUrl';
+import { api, ApiError } from '../../api/client';
+import type { components } from '../../api/types';
+import Select from '../../components/Select';
+import { formatBlockKind } from './issueLabels';
+import { TextRuns } from './TextRuns';
+
+type SourceBlock = components['schemas']['SourceBlock'];
+type SourceBlockPage = components['schemas']['SourceBlockPage'];
+type SourceDocumentSummary = components['schemas']['SourceDocumentSummary'];
+type SourceRef = components['schemas']['SourceRef'];
+
+interface SourcePanelProps {
+  sources: SourceDocumentSummary[];
+  activeSourceRefs?: SourceRef[];
+  onCloseMobile?: () => void;
+}
+
+export default function SourcePanel({
+  sources,
+  activeSourceRefs = [],
+}: SourcePanelProps) {
+  const preferredDocId = activeSourceRefs[0]?.document_id ?? sources[0]?.id ?? '';
+  const [selectedDocId, setSelectedDocId] = useState<string>(preferredDocId);
+  const [page, setPage] = useState<number>(activeSourceRefs[0]?.page ?? 1);
+  const [blocks, setBlocks] = useState<SourceBlock[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeSourceRefs[0]?.document_id) {
+      setSelectedDocId(activeSourceRefs[0].document_id);
+      if (activeSourceRefs[0].page) {
+        setPage(activeSourceRefs[0].page);
+      }
+    } else if (!selectedDocId && sources[0]) {
+      setSelectedDocId(sources[0].id);
+    }
+  }, [activeSourceRefs, sources, selectedDocId]);
+
+  const currentSource = useMemo(
+    () => sources.find((s) => s.id === selectedDocId) ?? sources[0] ?? null,
+    [sources, selectedDocId],
+  );
+
+  const highlightedBlockIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const ref of activeSourceRefs) {
+      for (const bid of ref.block_ids) {
+        ids.add(bid);
+      }
+    }
+    return ids;
+  }, [activeSourceRefs]);
+
+  useEffect(() => {
+    if (!currentSource || currentSource.kind === 'pdf') {
+      setBlocks([]);
+      return;
+    }
+
+    let active = true;
+    setLoading(true);
+    setError(null);
+    api<SourceBlockPage>(`/api/v1/sources/${currentSource.id}/blocks?offset=0&limit=100`)
+      .then((data) => {
+        if (active) setBlocks(data.items);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setError(err instanceof ApiError ? err.message : 'Không thể tải nội dung nguồn gốc.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [currentSource]);
+
+  return (
+    <aside className="stack" aria-label="Đối chiếu nguồn gốc">
+      <span className="field-hint">Tệp nguồn đã tải lên</span>
+
+      {sources.length === 0 && (
+        <p className="muted" style={{ margin: 0 }}>
+          Bộ câu hỏi chưa có tệp nguồn.
+        </p>
+      )}
+
+      {sources.length > 0 && (
+        <>
+          <div className="field">
+            <label htmlFor="source-doc-select">Tệp nguồn</label>
+            <Select
+              id="source-doc-select"
+              className="select"
+              value={currentSource?.id ?? ''}
+              onChange={(value) => {
+                setSelectedDocId(value);
+                setPage(1);
+              }}
+              options={sources.map((src) => ({
+                value: src.id,
+                label: `${src.filename} (${src.kind.toUpperCase()})`,
+              }))}
+            />
+          </div>
+
+          {currentSource?.kind === 'pdf' ? (
+            <div className="stack-sm">
+              <div className="row-between">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  <ChevronLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+                  Trang trước
+                </button>
+                <span className="tabular muted">
+                  Trang {page}
+                  {currentSource.page_count ? ` / ${currentSource.page_count}` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={Boolean(currentSource.page_count && page >= currentSource.page_count)}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Trang sau
+                  <ChevronRight size={15} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
+              <img
+                src={apiUrl(`/api/v1/sources/${currentSource.id}/pages/${page}.png`)}
+                alt={`Trang ${page} của ${currentSource.filename}`}
+                className="source-page-img"
+              />
+            </div>
+          ) : (
+            <div className="stack-sm">
+              {loading && <p className="muted">Đang tải khối nguồn...</p>}
+              {error && (
+                <div role="alert" className="alert">
+                  <span>{error}</span>
+                </div>
+              )}
+              {!loading && blocks.length === 0 && !error && (
+                <p className="muted">Chưa có khối nội dung cho tệp này.</p>
+              )}
+              {blocks.map((block) => (
+                <div
+                  key={block.id}
+                  className={`source-block ${highlightedBlockIds.has(block.id) ? 'highlighted' : ''}`}
+                >
+                  <div className="field-hint mono">
+                    #{block.order} · {formatBlockKind(block.kind)}
+                  </div>
+                  <div>
+                    <TextRuns runs={block.runs} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </aside>
+  );
+}

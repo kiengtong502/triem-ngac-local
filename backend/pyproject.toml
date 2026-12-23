@@ -1,0 +1,18 @@
+[project]
+name = "triem-ngac-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["fastapi", "sqlalchemy>=2,<3", "alembic", "psycopg[binary]>=3,<4", "pydantic-settings", "uvicorn", "pdfplumber==0.11.11", "pypdfium2==5.15.2", "pillow==13.0.0", "python-docx==1.2.0", "markdown-it-py==4.0.0", "python-multipart==0.0.34"]
+
+[project.optional-dependencies]
+test = ["pytest", "httpx", "httpx2", "reportlab==5.1.3", "pypdf==7.2.0"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "sample: acceptance tests against the real 215-page sample PDF (requires SAMPLE_PDF)",
+]

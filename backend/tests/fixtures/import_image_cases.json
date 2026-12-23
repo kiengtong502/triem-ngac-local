@@ -1,0 +1,18 @@
+{
+  "image_sources": {
+    "docx": {"questions": 12, "choices_per_question": 4, "occurrences": 9, "header_occurrences": 1, "image_only_choices": 5},
+    "pdf": {"questions": 12, "choices_per_question": 4, "raster_occurrences": 12, "vector_regions": 1}
+  },
+  "no_image_question_counts": [6, 8, 6, 6, 6, 6, 6, 6, 0, 6, 17],
+  "no_image_key_counts": [0, 0, 0, 6, 6, 6, 6, 0, 6, 0, 13],
+  "no_image_total_questions_per_format": 73,
+  "groups": {
+    "simple_multiple_composite": "image-questions DOCX/PDF plus DOCX occurrence tests",
+    "choice_only_mixed_table": "DOCX fixtures and adjacent image-cell/PDF image-table tests",
+    "shared": "explicit shared-context suggestion and multi-target DB resolution",
+    "two_columns": "whole-page and partial-column PDF boundary tests",
+    "page_break": "explicit next-page continued-stem suggestion plus real clean sample offline",
+    "vector_mask_rotation": "PDF isolated vector/axis labels and rotated alpha-mask rendering tests",
+    "decorative_unreadable": "DOCX header/floating/corrupt-image tests and PDF logo edge suggestions"
+  }
+}

@@ -1,0 +1,617 @@
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import type { components } from '../api/types';
+import ReviewWorkspace from '../features/library/ReviewWorkspace';
+import CleanPreview from '../features/library/CleanPreview';
+import BankList from '../features/library/BankList';
+import { selectCustomOption } from './selectHelper';
+
+type BankDetail = components['schemas']['BankDetail'];
+type QuestionPage = components['schemas']['QuestionPage'];
+type QuestionDraft = components['schemas']['QuestionDraft'];
+type CleanQuestion = components['schemas']['CleanQuestion'];
+type SourceBlockPage = components['schemas']['SourceBlockPage'];
+
+const BANK_ID = '11111111-1111-1111-1111-111111111111';
+const CHAPTER_1 = '22222222-2222-2222-2222-222222222221';
+const CHAPTER_2 = '22222222-2222-2222-2222-222222222222';
+const QUESTION_ID = '33333333-3333-3333-3333-333333333333';
+const CHOICE_A = '44444444-4444-4444-4444-444444444441';
+const CHOICE_B = '44444444-4444-4444-4444-444444444442';
+const CHOICE_C = '44444444-4444-4444-4444-444444444443';
+const SOURCE_ID = '55555555-5555-5555-5555-555555555555';
+
+function makeBank(): BankDetail {
+  return {
+    id: BANK_ID,
+    title: 'Đề Giải tích 1',
+    revision: 3,
+    question_count: 1,
+    issue_count: 0,
+    created_at: '2026-12-15T00:00:00Z',
+    chapters: [
+      { id: CHAPTER_1, title: 'Chương 1: Giới hạn', order: 1 },
+      { id: CHAPTER_2, title: 'Chương 2: Đạo hàm', order: 2 },
+    ],
+    sources: [
+      {
+        id: SOURCE_ID,
+        filename: 'de-giai-tich.docx',
+        role: 'questions',
+        kind: 'docx',
+        sha256: 'abc',
+        size_bytes: 1024,
+        page_count: null,
+      },
+    ],
+  };
+}
+
+function makeQuestion(): QuestionDraft {
+  return {
+    id: QUESTION_ID,
+    chapter_id: CHAPTER_1,
+    source_number: '1',
+    stem: [{ text: 'Tính giới hạn của 1/n khi n tiến tới vô cùng', bold: false, underline: false }],
+    choices: [
+      { id: CHOICE_A, content: [{ text: '0', bold: false, underline: false }], source_refs: [] },
+      { id: CHOICE_B, content: [{ text: '1', bold: false, underline: false }], source_refs: [] },
+      { id: CHOICE_C, content: [{ text: 'Vô cùng', bold: false, underline: false }], source_refs: [] },
+    ],
+    choice_format_decisions: {},
+    correct_choice_id: CHOICE_A,
+    explanation: [{ text: 'Khi n lớn dần thì 1/n tiến về 0', bold: false, underline: false }],
+    source_refs: [{ document_id: SOURCE_ID, block_ids: ['blk-1'], page: null, bbox: null }],
+    answer_evidence: [],
+    issues: [],
+    revision: 2,
+  };
+}
+
+function makeCleanPreview(xss = false): CleanQuestion {
+  return {
+    id: QUESTION_ID,
+    stem: [
+      {
+        text: xss ? '<script>alert(1)</script> Câu hỏi sạch' : 'Tính giới hạn của 1/n khi n tiến tới vô cùng',
+        bold: false,
+        underline: false,
+      },
+    ],
+    choices: [
+      { id: CHOICE_A, content: [{ text: '0', bold: false, underline: false }] },
+      { id: CHOICE_B, content: [{ text: '1', bold: false, underline: false }] },
+    ],
+    issues: [],
+  };
+}
+
+function makeSourceBlocks(xss = false): SourceBlockPage {
+  return {
+    items: [
+      {
+        id: 'blk-1',
+        order: 1,
+        kind: 'paragraph',
+        runs: [
+          {
+            text: xss ? '<script>alert(1)</script> Nội dung nguồn gốc' : 'Câu 1. Tính giới hạn...',
+            bold: false,
+            underline: false,
+          },
+        ],
+        source: { document_id: SOURCE_ID, block_ids: ['blk-1'], page: null, bbox: null },
+      },
+    ],
+    total: 1,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function renderOperationWorkspace(failOperation = false) {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === 'POST' || init?.method === 'PATCH') return new Response(JSON.stringify({ code: 'revision_conflict', message: 'Dữ liệu đã thay đổi. Vui lòng tải lại và thử lại.' }), { status: failOperation ? 409 : 400 });
+    if (url.endsWith(`/banks/${BANK_ID}`)) return new Response(JSON.stringify(makeBank()));
+    if (url.includes(`/banks/${BANK_ID}/questions`)) return new Response(JSON.stringify({items:[makeQuestion()], total:1}));
+    if (url.endsWith('/preview')) return new Response(JSON.stringify(makeCleanPreview()));
+    return new Response(JSON.stringify(makeSourceBlocks()));
+  }));
+  render(<MemoryRouter initialEntries={[`/banks/${BANK_ID}`]}><Routes><Route path="/banks/:bankId" element={<ReviewWorkspace />} /></Routes></MemoryRouter>);
+}
+
+test('source drawer enters and contains focus, inerts background, and restores focus on close', async () => {
+  renderOperationWorkspace();
+  const trigger = await screen.findByRole('button', { name: 'Đối chiếu nguồn' });
+  expect(screen.getByRole('link', { name: 'Tạo đề thi' })).toHaveAttribute('href', `/banks/${BANK_ID}/exams`);
+  trigger.focus();
+  fireEvent.click(trigger);
+  const drawer = screen.getByRole('dialog', { name: 'Đối chiếu nguồn gốc' });
+  expect(drawer).toHaveAttribute('aria-modal', 'true');
+  expect(drawer.contains(document.activeElement)).toBe(true);
+  expect(trigger.closest('[inert]')).not.toBeNull();
+  const first = within(drawer).getByRole('button', { name: 'Đóng' });
+  const last = within(drawer).getByRole('combobox', { name: 'Tệp nguồn' });
+  last.focus();
+  fireEvent.keyDown(document, { key: 'Tab' });
+  expect(first).toHaveFocus();
+  fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+  expect(last).toHaveFocus();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(trigger).toHaveFocus();
+  expect(trigger.closest('[inert]')).toBeNull();
+  fireEvent.click(trigger);
+  const reopenedDrawer = screen.getByRole('dialog', { name: 'Đối chiếu nguồn gốc' });
+  expect(within(reopenedDrawer).queryByRole('button', { name: 'Đóng nguồn gốc' })).not.toBeInTheDocument();
+  fireEvent.click(within(reopenedDrawer).getByRole('button', { name: 'Đóng' }));
+  expect(trigger).toHaveFocus();
+});
+
+test('restructure validation and API errors stay inside the dialog and clear on reopening', async () => {
+  renderOperationWorkspace(true);
+  fireEvent.click(await screen.findByRole('button', { name: 'Gộp / tách câu hỏi' }));
+  let dialog = screen.getByRole('dialog', { name: 'Gộp / tách câu hỏi' });
+  const target = within(dialog).getByRole('checkbox');
+  fireEvent.click(target);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận gộp / tách' }));
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('Vui lòng chọn ít nhất một câu hỏi');
+  expect(within(dialog).getByRole('alert')).toHaveFocus();
+  fireEvent.click(target);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận gộp / tách' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Dữ liệu đã thay đổi');
+  await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveFocus());
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Gộp / tách câu hỏi' }));
+  dialog = screen.getByRole('dialog', { name: 'Gộp / tách câu hỏi' });
+  expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+});
+
+test('chapter creation and edit failures are actionable inside the chapter dialog', async () => {
+  renderOperationWorkspace(true);
+  const moreBtn = await screen.findByRole('button', { name: /^Thêm$/ });
+  expect(moreBtn).toHaveAttribute('aria-expanded', 'false');
+  expect(moreBtn.querySelector('.chevron')).toBeInTheDocument();
+  fireEvent.click(moreBtn);
+  expect(moreBtn).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Quản lý chương' }));
+  let dialog = screen.getByRole('dialog', { name: 'Quản lý chương' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm chương' }));
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('Vui lòng nhập tên chương');
+  expect(within(dialog).getByRole('alert')).toHaveFocus();
+  fireEvent.change(within(dialog).getByLabelText('Thêm chương mới'), { target: { value: 'Chương mới' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm chương' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Dữ liệu đã thay đổi');
+  fireEvent.click(within(dialog).getAllByRole('button', { name: 'Sửa' })[0]);
+  expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu chương' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Dữ liệu đã thay đổi');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Thêm$/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Quản lý chương' }));
+  dialog = screen.getByRole('dialog', { name: 'Quản lý chương' });
+  expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+});
+
+test('CleanPreview labels clean and legacy choices once, preserving author initials and styles', async () => {
+  const preview = makeCleanPreview();
+  preview.choices = ['A. C. Mác', 'V.I. Lênin', 'C. Mác', '(D) Ph. Ăngghen'].map((text, i) => ({
+    id: `choice-${i}`, content: [{ text: text.slice(0, 1), bold: false, underline: false },
+      { text: text.slice(1), bold: true, underline: false }],
+  }));
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(preview))));
+  const { container } = render(<CleanPreview questionId={QUESTION_ID} />);
+  await screen.findByText('Đề bài:');
+  const choices = container.querySelectorAll('li');
+  expect(Array.from(choices, (li) => li.textContent)).toEqual([
+    'A. C. Mác', 'B. V.I. Lênin', 'C. C. Mác', 'D. Ph. Ăngghen',
+  ]);
+  expect(choices[0].querySelector('span[style]')).toHaveTextContent('C. Mác');
+  expect(choices[0].querySelector('span[style]')).toHaveStyle({ fontWeight: 600 });
+  expect(container.querySelector('ol')).toHaveClass('clean-choices');
+});
+
+test('BankList requires confirmation, allows cancellation and removes bank after 204', async () => {
+  const bank = makeBank();
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === 'DELETE' ? new Response(null, { status: 204 }) : new Response(JSON.stringify([bank])));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<MemoryRouter><BankList /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: `Xóa bộ câu hỏi ${bank.title}` }));
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(0);
+  let dialog = screen.getByRole('dialog', { name: 'Xóa bộ câu hỏi?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy' }));
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: `Xóa bộ câu hỏi ${bank.title}` }));
+  dialog = screen.getByRole('dialog', { name: 'Xóa bộ câu hỏi?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận xóa' }));
+  await waitFor(() => expect(screen.queryByText(bank.title)).not.toBeInTheDocument());
+  expect(fetchMock.mock.calls.find(([, init]) => init?.method === 'DELETE')?.[0]).toBe(`/api/v1/banks/${BANK_ID}`);
+});
+
+test('BankList keeps bank and shows API error when deletion fails', async () => {
+  const bank = makeBank();
+  vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === 'DELETE'
+      ? new Response(JSON.stringify({ code: 'delete_failed', message: 'Không thể xóa bộ này.', details: null }), { status: 500 })
+      : new Response(JSON.stringify([bank]))));
+  render(<MemoryRouter><BankList /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: `Xóa bộ câu hỏi ${bank.title}` }));
+  const dialog = screen.getByRole('dialog', { name: 'Xóa bộ câu hỏi?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận xóa' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Không thể xóa bộ này.');
+  expect(screen.getByRole('link', { name: bank.title })).toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: 'Xác nhận xóa' })).toBeEnabled();
+});
+
+describe('ReviewWorkspace & QuestionEditor', () => {
+  test('sửa tên bộ câu hỏi, thêm/bớt lựa chọn, sửa đáp án, giải thích và chuyển chương', async () => {
+    const bank = makeBank();
+    const question = makeQuestion();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+
+      if (url.endsWith(`/api/v1/banks/${BANK_ID}`) && method === 'GET') {
+        return new Response(JSON.stringify(bank), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/banks/${BANK_ID}`) && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body));
+        return new Response(JSON.stringify({ ...bank, title: body.title, revision: bank.revision + 1 }), {
+          status: 200,
+        });
+      }
+      if (url.includes(`/api/v1/banks/${BANK_ID}/questions`) && method === 'GET') {
+        const page: QuestionPage = { items: [question], total: 1 };
+        return new Response(JSON.stringify(page), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/questions/${QUESTION_ID}/preview`)) {
+        return new Response(JSON.stringify(makeCleanPreview()), { status: 200 });
+      }
+      if (url.includes(`/api/v1/sources/${SOURCE_ID}/blocks`)) {
+        return new Response(JSON.stringify(makeSourceBlocks()), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/questions/${QUESTION_ID}`) && method === 'PUT') {
+        const body = JSON.parse(String(init?.body));
+        Object.assign(question, { ...body.question, revision: body.revision + 1 });
+        return new Response(JSON.stringify({ ...body.question, revision: body.revision + 1 }), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/questions/${QUESTION_ID}/position`)) return Response.json({ index: 0, total: 1, previous_id: null, next_id: null });
+      return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}`]}>
+        <Routes>
+          <Route path="/banks/:bankId" element={<ReviewWorkspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Thêm$/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Đổi tên bộ' }));
+    const renameDialog = screen.getByRole('dialog', { name: 'Đổi tên bộ câu hỏi' });
+    const bankTitleInput = within(renameDialog).getByLabelText('Tên bộ câu hỏi');
+    expect(bankTitleInput).toHaveValue('Đề Giải tích 1');
+
+    fireEvent.change(bankTitleInput, { target: { value: 'Đề Giải tích 1 (đã sửa)' } });
+    fireEvent.click(within(renameDialog).getByRole('button', { name: 'Lưu tên bộ' }));
+
+    await waitFor(() => {
+      const patchCall = fetchMock.mock.calls.find(
+        ([u, i]) => String(u).endsWith(`/api/v1/banks/${BANK_ID}`) && i?.method === 'PATCH',
+      );
+      expect(patchCall).toBeDefined();
+      expect(JSON.parse(String(patchCall?.[1]?.body))).toEqual({
+        title: 'Đề Giải tích 1 (đã sửa)',
+        revision: 3,
+      });
+    });
+
+    // Mở drawer sửa câu hỏi, chuyển chương, thêm và bớt lựa chọn, sửa lời giải, đổi đáp án đúng
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa Câu 1' }));
+    const chapterSelect = await screen.findByLabelText('Chương');
+    selectCustomOption(chapterSelect, 'Chương 2: Đạo hàm');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm lựa chọn' }));
+    const choiceInputsAfterAdd = screen.getAllByLabelText(/Nội dung lựa chọn/i);
+    expect(choiceInputsAfterAdd).toHaveLength(4);
+    fireEvent.change(choiceInputsAfterAdd[3], { target: { value: 'Không tồn tại' } });
+
+    const removeButtons = screen.getAllByRole('button', { name: /Xóa lựa chọn/i });
+    fireEvent.click(removeButtons[2]);
+    expect(screen.getAllByLabelText(/Nội dung lựa chọn/i)).toHaveLength(3);
+
+    const correctRadios = screen.getAllByRole('radio', { name: /Đáp án đúng/i });
+    fireEvent.click(correctRadios[1]);
+
+    const explanationInput = screen.getByLabelText('Lời giải');
+    fireEvent.change(explanationInput, { target: { value: 'Lời giải mới chi tiết' } });
+
+    expect(screen.getByText('Chưa lưu')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+
+    expect(await screen.findByText('Đã lưu')).toBeInTheDocument();
+    const putCall = fetchMock.mock.calls.find(
+      ([u, i]) => String(u).endsWith(`/api/v1/questions/${QUESTION_ID}`) && i?.method === 'PUT',
+    );
+    expect(putCall).toBeDefined();
+    const sent = JSON.parse(String(putCall?.[1]?.body));
+    expect(sent.revision).toBe(2);
+    expect(sent.question.chapter_id).toBe(CHAPTER_2);
+    expect(sent.question.choices).toHaveLength(3);
+    expect(sent.question.correct_choice_id).toBe(CHOICE_B);
+    expect(sent.question.explanation[0].text).toBe('Lời giải mới chi tiết');
+  });
+
+  test('original immediate change-to-save schedule: giữ nguyên draft và không báo Đã lưu khi gặp lỗi 409 hoặc mất mạng', async () => {
+    const bank = makeBank();
+    const question = makeQuestion();
+    let putCount = 0;
+    const submittedStems: QuestionDraft["stem"][] = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+        return new Response(JSON.stringify(bank), { status: 200 });
+      }
+      if (url.includes(`/api/v1/banks/${BANK_ID}/questions`)) {
+        return new Response(JSON.stringify({ items: [question], total: 1 }), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/questions/${QUESTION_ID}/preview`)) {
+        return new Response(JSON.stringify(makeCleanPreview()), { status: 200 });
+      }
+      if (url.includes(`/api/v1/sources/${SOURCE_ID}/blocks`)) {
+        return new Response(JSON.stringify(makeSourceBlocks()), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/questions/${QUESTION_ID}`) && method === 'PUT') {
+        submittedStems.push((JSON.parse(String(init?.body)) as { question: QuestionDraft }).question.stem);
+        putCount += 1;
+        if (putCount === 1) {
+          return new Response(
+            JSON.stringify({
+              code: 'revision_conflict',
+              message: 'Phiên bản câu hỏi đã thay đổi trên máy chủ. Vui lòng tải lại.',
+              details: null,
+            }),
+            { status: 409 },
+          );
+        }
+        throw new TypeError('Failed to fetch');
+      }
+      return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}`]}>
+        <Routes>
+          <Route path="/banks/:bankId" element={<ReviewWorkspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa Câu 1' }));
+    const stemInput = await screen.findByLabelText('Nội dung câu hỏi');
+    fireEvent.change(stemInput, { target: { value: 'Tiêu đề đang sửa' } });
+
+    // Lần 1: lỗi 409
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Phiên bản câu hỏi đã thay đổi');
+    expect(submittedStems).toHaveLength(putCount);
+    expect(submittedStems[putCount - 1]).toEqual([{ text: 'Tiêu đề đang sửa', bold: false, underline: false }]);
+    expect(screen.getByDisplayValue('Tiêu đề đang sửa')).toBeInTheDocument();
+    expect(screen.queryByText('Đã lưu')).not.toBeInTheDocument();
+
+    // Lần 2: mất mạng
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Không thể kết nối máy chủ');
+    expect(submittedStems).toHaveLength(putCount);
+    expect(submittedStems[putCount - 1]).toEqual([{ text: 'Tiêu đề đang sửa', bold: false, underline: false }]);
+    expect(screen.getByDisplayValue('Tiêu đề đang sửa')).toBeInTheDocument();
+    expect(screen.queryByText('Đã lưu')).not.toBeInTheDocument();
+  });
+
+  test.each(['baseline', 'refresh', 'initial'])('giữ nguyên draft và không báo Đã lưu khi gặp lỗi 409 hoặc mất mạng', async (schedule) => {
+    const pendingRefresh = schedule === 'refresh';
+    const bank = makeBank();
+    const question = makeQuestion();
+    let putCount = 0;
+    let listCount = 0;
+    let releaseList!: () => void;
+    const pendingList = new Promise<void>((resolve) => { releaseList = resolve; });
+    let expectedStem: QuestionDraft["stem"];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+        return new Response(JSON.stringify(bank), { status: 200 });
+      }
+      if (url.includes(`/api/v1/banks/${BANK_ID}/questions`)) {
+        listCount += 1;
+        if (schedule === 'initial' && listCount === 1) await pendingList;
+        if (pendingRefresh && listCount === 2) await pendingList;
+        return new Response(JSON.stringify({ items: [question], total: 1 }), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/questions/${QUESTION_ID}/preview`)) {
+        return new Response(JSON.stringify(makeCleanPreview()), { status: 200 });
+      }
+      if (url.includes(`/api/v1/sources/${SOURCE_ID}/blocks`)) {
+        return new Response(JSON.stringify(makeSourceBlocks()), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/questions/${QUESTION_ID}`) && method === 'PUT') {
+        const sent = JSON.parse(String(init?.body)) as { question: QuestionDraft };
+        expect(sent.question.stem).toEqual(expectedStem);
+        putCount += 1;
+        if (putCount === 1) {
+          return new Response(
+            JSON.stringify({
+              code: 'revision_conflict',
+              message: 'Phiên bản câu hỏi đã thay đổi trên máy chủ. Vui lòng tải lại.',
+              details: null,
+            }),
+            { status: 409 },
+          );
+        }
+        throw new TypeError('Failed to fetch');
+      }
+      return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}`]}>
+        <Routes>
+          <Route path="/banks/:bankId" element={<ReviewWorkspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    if (schedule === 'initial') {
+      await waitFor(() => expect(listCount).toBe(1));
+      expect(document.getElementById('editor-stem')).toBeNull();
+      await act(async () => { releaseList(); });
+    }
+    if (pendingRefresh) {
+      await screen.findByRole('button', { name: 'Sửa Câu 1' });
+      selectCustomOption(screen.getByLabelText('Lọc theo chương'), /Chương 1/);
+      await waitFor(() => expect(listCount).toBe(2));
+    }
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa Câu 1' }));
+    const stemInput = await screen.findByLabelText('Nội dung câu hỏi');
+    fireEvent.change(stemInput, { target: { value: 'Tiêu đề đang sửa' } });
+    expectedStem = [{ text: 'Tiêu đề đang sửa', bold: false, underline: false }];
+    expect(stemInput).toHaveValue('Tiêu đề đang sửa');
+    await Promise.resolve();
+    expect(stemInput).toHaveValue('Tiêu đề đang sửa');
+
+    // Lần 1: lỗi 409
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+    if (pendingRefresh) {
+      await act(async () => { releaseList(); });
+    }
+    expect(await screen.findByRole('alert')).toHaveTextContent('Phiên bản câu hỏi đã thay đổi');
+    expect(screen.getByDisplayValue('Tiêu đề đang sửa')).toBeInTheDocument();
+    expect(screen.queryByText('Đã lưu')).not.toBeInTheDocument();
+
+    // Lần 2: mất mạng
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Không thể kết nối máy chủ');
+    expect(screen.getByDisplayValue('Tiêu đề đang sửa')).toBeInTheDocument();
+    expect(screen.queryByText('Đã lưu')).not.toBeInTheDocument();
+  });
+
+  test('escape nội dung <script>alert(1)</script> từ nguồn và bản xem sạch', async () => {
+    const bank = makeBank();
+    const question = makeQuestion();
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+        return new Response(JSON.stringify(bank), { status: 200 });
+      }
+      if (url.includes(`/api/v1/banks/${BANK_ID}/questions`)) {
+        return new Response(JSON.stringify({ items: [question], total: 1 }), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/questions/${QUESTION_ID}/preview`)) {
+        return new Response(JSON.stringify(makeCleanPreview(true)), { status: 200 });
+      }
+      if (url.includes(`/api/v1/sources/${SOURCE_ID}/blocks`)) {
+        return new Response(JSON.stringify(makeSourceBlocks(true)), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}`]}>
+        <Routes>
+          <Route path="/banks/:bankId" element={<ReviewWorkspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa Câu 1' }));
+    expect(await screen.findByText(/<script>alert\(1\)<\/script> Câu hỏi sạch/)).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Đối chiếu nguồn' }));
+    expect(await screen.findByText(/<script>alert\(1\)<\/script> Nội dung nguồn gốc/)).toBeInTheDocument();
+    expect(container.querySelector('script')).toBeNull();
+  });
+
+  test('đọc query params ?tab=merge&importId=... và vẫn cho chuyển tab thủ công', async () => {
+    const IMPORT_ID = '66666666-6666-6666-6666-666666666666';
+    const bank = makeBank();
+    const question = makeQuestion();
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+        return new Response(JSON.stringify(bank), { status: 200 });
+      }
+      if (url.includes(`/api/v1/banks/${BANK_ID}/questions`)) {
+        return new Response(JSON.stringify({ items: [question], total: 1 }), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/banks/${BANK_ID}/imports?role=answer_key`)) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: IMPORT_ID,
+              bank_id: BANK_ID,
+              role: 'answer_key',
+              filename: 'dap-an.pdf',
+              state: 'succeeded',
+              processed_units: 1,
+              total_units: 1,
+              imported_count: 0,
+              answer_entry_count: 10,
+              issue_count: 0,
+              error_code: null,
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith(`/api/v1/questions/${QUESTION_ID}/preview`)) {
+        return new Response(JSON.stringify(makeCleanPreview()), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}?tab=merge&importId=${IMPORT_ID}`]}>
+        <Routes>
+          <Route path="/banks/:bankId" element={<ReviewWorkspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const flowTab = await screen.findByRole('tab', { name: 'Nhập & Ghép đáp án' });
+    expect(flowTab).toHaveAttribute('aria-selected', 'true');
+    const stepTablist = await screen.findByRole('tablist', { name: 'Các bước nhập và ghép đáp án' });
+    const mergeTab = await screen.findByRole('tab', { name: 'Ghép đáp án' });
+    expect(mergeTab).toHaveAttribute('aria-selected', 'true');
+    const select = await screen.findByRole('combobox', { name: /Tệp đáp án/i });
+    expect(select).toHaveAttribute('value', IMPORT_ID);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Hoàn tác ghép' }));
+    expect(screen.getByRole('tablist', { name: 'Các bước nhập và ghép đáp án' })).toBe(stepTablist);
+    expect(screen.getByRole('tab', { name: 'Hoàn tác ghép' })).toHaveAttribute('aria-selected', 'true');
+
+    const editorTab = screen.getByRole('tab', { name: 'Câu hỏi' });
+    fireEvent.click(editorTab);
+    await waitFor(() => {
+      expect(editorTab).toHaveAttribute('aria-selected', 'true');
+      expect(flowTab).toHaveAttribute('aria-selected', 'false');
+    });
+  });
+});

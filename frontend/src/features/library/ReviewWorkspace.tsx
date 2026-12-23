@@ -1,0 +1,2530 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Crop,
+  Edit3,
+  FileText,
+  Image as ImageIcon,
+  Layers,
+  Merge,
+  PanelRight,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { api, ApiError, createRequestId } from '../../api/client';
+import type { components } from '../../api/types';
+import Modal from '../../components/Modal';
+import QuestionImages, { ownerImageUrl } from '../../components/QuestionImages';
+import Select from '../../components/Select';
+import ImportForm from '../imports/ImportForm';
+import ImportedImageReview from '../imports/ImportedImageReview';
+import type { PdfRegionTarget } from '../imports/PdfRegionPicker';
+import MergeReview from '../imports/MergeReview';
+import UnclassifiedPanel from '../imports/UnclassifiedPanel';
+import UndoReview from '../imports/UndoReview';
+import CleanPreview, { CHOICE_LETTERS, choiceContent } from './CleanPreview';
+import { filterNonInlineImages } from './inlineImages';
+import { formatQuestionIssueBadge } from './issueLabels';
+import QuestionEditor, { type QuestionEditorSaveState } from './QuestionEditor';
+import SourcePanel from './SourcePanel';
+import { plainTextToRuns, runsToPlainText, TextRuns } from './TextRuns';
+
+type BankDetail = components['schemas']['BankDetail'];
+type ChapterDraft = components['schemas']['ChapterDraft'];
+type CreateChapter = components['schemas']['CreateChapter'];
+type CreateQuestion = components['schemas']['CreateQuestion'];
+type ImportStatus = components['schemas']['ImportStatus'];
+type QuestionDraft = components['schemas']['QuestionDraft'];
+type QuestionPage = components['schemas']['QuestionPage'];
+type QuestionPosition = components['schemas']['QuestionPosition'];
+type RestructureRequest = components['schemas']['RestructureRequest'];
+type RestructureResult = components['schemas']['RestructureResult'];
+type SourceRef = components['schemas']['SourceRef'];
+type UpdateBank = components['schemas']['UpdateBank'];
+type UpdateChapter = components['schemas']['UpdateChapter'];
+type UpdateQuestion = components['schemas']['UpdateQuestion'];
+
+type WorkspaceTab = 'editor' | 'unclassified' | 'import' | 'merge' | 'undo';
+
+const VALID_TABS: ReadonlySet<WorkspaceTab> = new Set([
+  'editor',
+  'unclassified',
+  'import',
+  'merge',
+  'undo',
+]);
+
+function parseTabParam(raw: string | null): WorkspaceTab | null {
+  if (!raw) return null;
+  return VALID_TABS.has(raw as WorkspaceTab) ? (raw as WorkspaceTab) : null;
+}
+
+interface ReplacementFormRow {
+  id: string;
+  chapterId: string;
+  stem: string;
+  choicesText: string;
+}
+
+const PAGE_SIZE = 50;
+
+const BANK_CONTENT_EASE = [0.22, 1, 0.36, 1] as const;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function OperationError({ message }: { message: string }) {
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    alertRef.current?.focus();
+  }, [message]);
+  return (
+    <p ref={alertRef} tabIndex={-1} role="alert" className="alert">
+      {message}
+    </p>
+  );
+}
+
+function jobHasImageTray(job: ImportStatus): boolean {
+  const counts = job.image_counts;
+  if (counts) {
+    const total =
+      (counts.applied ?? 0) +
+      (counts.pending ?? 0) +
+      (counts.blocked ?? 0) +
+      (counts.ignored ?? 0);
+    if (total > 0) return true;
+  } else if (job.filename && /\.(docx|pdf)$/i.test(job.filename)) {
+    return true;
+  }
+
+  if (job.filename && /\.pdf$/i.test(job.filename)) return true;
+
+  const discovery = job.image_discovery;
+  if (discovery) {
+    if (discovery.state === 'partial') return true;
+    if (Array.isArray(discovery.issues) && discovery.issues.length > 0) return true;
+    if (typeof discovery.additional_issues === 'number' && discovery.additional_issues > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: string }) {
+  const params = useParams();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const bankId = propBankId ?? params.bankId ?? '';
+  const requestedQuestionId = searchParams.get('questionId');
+  const requestedTab = parseTabParam(searchParams.get('tab'));
+  const requestedImportId = searchParams.get('importId') ?? '';
+
+  const [bank, setBank] = useState<BankDetail | null>(null);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [bankTitle, setBankTitle] = useState('');
+  const [bankTitleSaving, setBankTitleSaving] = useState(false);
+  const [bankTitleError, setBankTitleError] = useState<string | null>(null);
+
+  const [deleteBankOpen, setDeleteBankOpen] = useState(false);
+  const [deletingBank, setDeletingBank] = useState(false);
+  const [deleteBankError, setDeleteBankError] = useState<string | null>(null);
+
+  const [questions, setQuestions] = useState<QuestionDraft[]>([]);
+  const [totalQuestions, setTotalQuestions] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [chapterFilter, setChapterFilter] = useState<string>('');
+  const [issueFilter, setIssueFilter] = useState<string>('');
+  const [questionSearch, setQuestionSearch] = useState('');
+
+  const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(Boolean(requestedQuestionId));
+  const [deepLinkedQuestion, setDeepLinkedQuestion] = useState<QuestionDraft | null>(null);
+  const [editorDirty, setEditorDirty] = useState(false);
+  const [editorSaveState, setEditorSaveState] = useState<{
+    saveState: QuestionEditorSaveState;
+    imagePending: boolean;
+  }>({ saveState: 'clean', imagePending: false });
+  const editorSaveRef = useRef<(() => void) | null>(null);
+  const [previewRefreshKey, setPreviewRefreshKey] = useState(0);
+  const [hasFormatReview, setHasFormatReview] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(requestedTab ?? 'editor');
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [sourceRefsOverride, setSourceRefsOverride] = useState<SourceRef[] | undefined>(undefined);
+
+  const [imagesOpen, setImagesOpen] = useState(false);
+  const [imageJobs, setImageJobs] = useState<ImportStatus[]>([]);
+  const [imageImportId, setImageImportId] = useState('');
+  const [pendingRegionTarget, setPendingRegionTarget] = useState<PdfRegionTarget | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [chapterError, setChapterError] = useState<string | null>(null);
+  const [restructureError, setRestructureError] = useState<string | null>(null);
+
+  // More menu popover
+  const [moreMenuTrigger, setMoreMenuTrigger] = useState<HTMLButtonElement | null>(null);
+  const morePopoverRef = useRef<HTMLDivElement>(null);
+  const moreHighlightRef = useRef<HTMLSpanElement>(null);
+
+  // enterRegion animation on chapter / issue / page switch only (tab bar stays stationary)
+  const reducedMotion = useReducedMotion();
+  const bankPaneRef = useRef<HTMLElement>(null);
+  const regionAnimRef = useRef<Animation | null>(null);
+  const regionTriggerKey = `${chapterFilter}:${issueFilter}:${offset}`;
+  const prevRegionKeyRef = useRef<string>(regionTriggerKey);
+
+  // Chapter management
+  const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [newChapterTitle, setNewChapterTitle] = useState('');
+  const [editingChapter, setEditingChapter] = useState<ChapterDraft | null>(null);
+  const [chapterAnchor, setChapterAnchor] = useState<{ before_id?: string; after_id?: string }>({});
+  const [structurePending, setStructurePending] = useState(false);
+  const [structureError, setStructureError] = useState<string | null>(null);
+  const [position, setPosition] = useState<QuestionPosition | null>(null);
+  const [editorSession, setEditorSession] = useState(0);
+  const [deletingQuestion, setDeletingQuestion] = useState<QuestionDraft | null>(null);
+  const [deletingChapter, setDeletingChapter] = useState<{
+    chapter: ChapterDraft;
+    count: number;
+  } | null>(null);
+  const [chapterDeleteAction, setChapterDeleteAction] = useState<
+    '' | 'empty_only' | 'move_questions' | 'delete_questions'
+  >('');
+  const [chapterDeleteTarget, setChapterDeleteTarget] = useState('');
+
+  // Restructure (merge/split)
+  const [restructureOpen, setRestructureOpen] = useState(false);
+  const [restructureTargetIds, setRestructureTargetIds] = useState<string[]>([]);
+  const [replacements, setReplacements] = useState<ReplacementFormRow[]>([]);
+
+  // Last operation id for quick Undo
+  const [lastOperationId, setLastOperationId] = useState('');
+
+  const loadBank = useCallback(async () => {
+    if (!bankId) return;
+    try {
+      const data = await api<BankDetail>(`/api/v1/banks/${bankId}`);
+      setBank(data);
+      setBankTitle(data.title);
+    } catch (err: unknown) {
+      setError(err instanceof ApiError ? err.message : 'Không thể tải thông tin bộ câu hỏi.');
+    }
+  }, [bankId]);
+
+  const loadImports = useCallback(async () => {
+    if (!bankId) return;
+    try {
+      const jobs = await api<ImportStatus[]>(`/api/v1/banks/${bankId}/imports`);
+      if (Array.isArray(jobs)) {
+        setImageJobs(jobs);
+        setImageImportId((prev) => prev || jobs[0]?.id || '');
+      }
+    } catch {
+      // Bỏ qua nếu chưa có lịch sử nhập hoặc môi trường test không mock /imports
+    }
+  }, [bankId]);
+
+  useEffect(() => {
+    void loadBank();
+    void loadImports();
+  }, [loadBank, loadImports]);
+
+  useEffect(() => {
+    if (!imagesOpen) return;
+    void loadImports();
+  }, [imagesOpen, loadImports]);
+
+  const loadQuestions = useCallback(async () => {
+    if (!bankId) return;
+    try {
+      const search = new URLSearchParams();
+      search.set('offset', String(offset));
+      search.set('limit', String(PAGE_SIZE));
+      if (chapterFilter) search.set('chapter_id', chapterFilter);
+      if (issueFilter) search.set('issue_code', issueFilter);
+      const page = await api<QuestionPage>(`/api/v1/banks/${bankId}/questions?${search.toString()}`);
+      if (offset > 0 && offset >= page.total) {
+        setOffset(Math.max(0, Math.floor((page.total - 1) / PAGE_SIZE) * PAGE_SIZE));
+        return;
+      }
+      setQuestions(page.items);
+      setTotalQuestions(page.total);
+      if (requestedQuestionId) {
+        setActiveTab('editor');
+        setSelectedQuestionId(requestedQuestionId);
+        setDrawerOpen(true);
+        if (page.items.some((q) => q.id === requestedQuestionId)) {
+          setDeepLinkedQuestion(null);
+        } else {
+          try {
+            const direct = await api<QuestionDraft>(`/api/v1/questions/${requestedQuestionId}`);
+            setDeepLinkedQuestion(direct);
+          } catch {
+            setDeepLinkedQuestion(null);
+          }
+        }
+      } else {
+        setDeepLinkedQuestion(null);
+        setSelectedQuestionId((prev) => {
+          if (prev && page.items.some((q) => q.id === prev)) return prev;
+          return page.items[0]?.id ?? null;
+        });
+      }
+    } catch (err: unknown) {
+      setError(err instanceof ApiError ? err.message : 'Không thể tải danh sách câu hỏi.');
+    }
+  }, [bankId, offset, chapterFilter, issueFilter, requestedQuestionId]);
+
+  useEffect(() => {
+    if (requestedTab) {
+      setActiveTab(requestedTab);
+    }
+  }, [requestedTab]);
+
+  useEffect(() => {
+    void loadQuestions();
+  }, [loadQuestions]);
+
+  // enterRegion animation on chapter / issue / page change only
+  useLayoutEffect(() => {
+    if (prevRegionKeyRef.current === regionTriggerKey) return;
+    prevRegionKeyRef.current = regionTriggerKey;
+    if (activeTab !== 'editor') return;
+    const target = bankPaneRef.current;
+    if (!target || prefersReducedMotion() || typeof target.animate !== 'function') return;
+    regionAnimRef.current?.cancel();
+    const anim = target.animate(
+      [
+        { opacity: 0, transform: 'translateY(5px)' },
+        { opacity: 1, transform: 'translateY(0px)' },
+      ],
+      { duration: 165, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    );
+    regionAnimRef.current = anim;
+    anim.finished
+      .then(() => {
+        if (regionAnimRef.current === anim) regionAnimRef.current = null;
+      })
+      .catch(() => undefined);
+  }, [regionTriggerKey]);
+
+  const selectedQuestion =
+    questions.find((q) => q.id === selectedQuestionId) ??
+    (deepLinkedQuestion && deepLinkedQuestion.id === selectedQuestionId ? deepLinkedQuestion : null);
+
+  const selectedQuestionListIdx = selectedQuestion
+    ? questions.findIndex((q) => q.id === selectedQuestion.id)
+    : -1;
+  const selectedQuestionNumber: number | string = selectedQuestion
+    ? (selectedQuestion.bank_position ??
+        (selectedQuestionListIdx >= 0
+          ? offset + selectedQuestionListIdx + 1
+          : position
+            ? position.index + 1
+            : ''))
+    : '';
+  const deletingQuestionListIdx = deletingQuestion
+    ? questions.findIndex((q) => q.id === deletingQuestion.id)
+    : -1;
+  const deletingQuestionNumber: number | null = deletingQuestion
+    ? (deletingQuestion.bank_position ??
+        (deletingQuestionListIdx >= 0
+          ? offset + deletingQuestionListIdx + 1
+          : position
+            ? position.index + 1
+            : null))
+    : null;
+
+  useEffect(() => {
+    let active = true;
+    setPosition(null);
+    if (selectedQuestionId) {
+      void api<QuestionPosition>(`/api/v1/questions/${selectedQuestionId}/position`)
+        .then((data) => {
+          if (active) setPosition(data);
+        })
+        .catch(() => {
+          if (active) setPosition(null);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [selectedQuestionId, bank?.revision]);
+
+  const hasImageTray = useMemo(() => {
+    if (imageJobs.some(jobHasImageTray)) return true;
+    if (questions.some((q) => q.issues?.some((i) => i.code === 'pdf_complex_math_suspected'))) {
+      return true;
+    }
+    if (!bank?.sources) return false;
+    return bank.sources.some((src) => {
+      if (src.kind === 'pdf') return true;
+      const d = src.image_discovery;
+      return Boolean(
+        d &&
+          (d.state === 'partial' ||
+            (Array.isArray(d.issues) && d.issues.length > 0) ||
+            (typeof d.additional_issues === 'number' && d.additional_issues > 0)),
+      );
+    });
+  }, [imageJobs, bank?.sources, questions]);
+
+  const chapterMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ch of bank?.chapters ?? []) {
+      map.set(ch.id, ch.title);
+    }
+    return map;
+  }, [bank?.chapters]);
+
+  const visibleQuestions = useMemo(() => {
+    const needle = questionSearch.trim().toLocaleLowerCase('vi');
+    if (!needle) return questions;
+    return questions.filter((q) => {
+      const stem = runsToPlainText(q.stem).toLocaleLowerCase('vi');
+      const choiceMatch = q.choices.some((c) =>
+        runsToPlainText(c.content).toLocaleLowerCase('vi').includes(needle),
+      );
+      return stem.includes(needle) || choiceMatch;
+    });
+  }, [questions, questionSearch]);
+
+  function mayDiscard(): boolean {
+    return (
+      !editorDirty ||
+      window.confirm('Câu hỏi hiện tại có thay đổi chưa lưu. Bạn có chắc muốn bỏ thay đổi?')
+    );
+  }
+
+  // More menu positioning & focus management
+  const closeMoreMenu = useCallback(
+    (restoreFocus = true) => {
+      setMoreMenuTrigger((current) => {
+        if (current && restoreFocus && current.isConnected) {
+          requestAnimationFrame(() => current.focus({ preventScroll: true }));
+        }
+        return null;
+      });
+    },
+    [],
+  );
+
+  const moveHighlight = useCallback((item: HTMLElement | null) => {
+    const pop = morePopoverRef.current;
+    const hl = moreHighlightRef.current;
+    if (!pop || !hl) return;
+    if (!item) {
+      hl.style.opacity = '0';
+      return;
+    }
+    hl.style.opacity = '1';
+    hl.style.height = `${item.offsetHeight}px`;
+    hl.style.transform = `translateY(${item.offsetTop - pop.clientTop}px)`;
+  }, []);
+
+  useLayoutEffect(() => {
+    const pop = morePopoverRef.current;
+    if (!moreMenuTrigger || !pop) return;
+    const r = moreMenuTrigger.getBoundingClientRect();
+    const h = pop.offsetHeight || 240;
+    const w = pop.offsetWidth || 260;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = window.innerHeight;
+    let left = r.right - w;
+    let top = r.bottom + 8;
+    let origin = '100% 0';
+    if (top + h > vh - 12) {
+      top = r.top - h - 8;
+      origin = '100% 100%';
+    }
+    left = Math.max(12, Math.min(left, Math.max(12, vw - w - 12)));
+    top = Math.max(12, Math.min(top, Math.max(12, vh - h - 12)));
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+    pop.style.transformOrigin = origin;
+
+    const items = Array.from(pop.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    items.forEach((node, idx) => {
+      node.tabIndex = idx === 0 ? 0 : -1;
+    });
+    if (items[0]) {
+      items[0].focus();
+      moveHighlight(items[0]);
+    }
+  }, [moreMenuTrigger, moveHighlight]);
+
+  useEffect(() => {
+    if (!moreMenuTrigger) return;
+    const onPointerDown = (event: MouseEvent | PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (morePopoverRef.current?.contains(target) || moreMenuTrigger.contains(target)) return;
+      closeMoreMenu(false);
+    };
+    const onScroll = () => closeMoreMenu(false);
+    const onResize = () => closeMoreMenu(false);
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('scroll', onScroll, { capture: true });
+      window.removeEventListener('resize', onResize);
+    };
+  }, [moreMenuTrigger, closeMoreMenu]);
+
+  function onMoreMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const pop = morePopoverRef.current;
+    if (!pop) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeMoreMenu(true);
+      return;
+    }
+    if (event.key === 'Tab') {
+      closeMoreMenu(false);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const items = Array.from(pop.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    if (!items.length) return;
+    event.preventDefault();
+    const idx = items.indexOf(document.activeElement as HTMLElement);
+    const nextIdx =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? items.length - 1
+          : (idx + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items.forEach((node, i) => {
+      node.tabIndex = i === nextIdx ? 0 : -1;
+    });
+    items[nextIdx].focus();
+    moveHighlight(items[nextIdx]);
+  }
+
+  async function showStructureResult(
+    questionId: string | null,
+    targetChapterId = chapterFilter,
+    savedDraft?: QuestionDraft,
+  ) {
+    const updated = await api<BankDetail>(`/api/v1/banks/${bankId}`);
+    setBank(updated);
+    setBankTitle(updated.title);
+    let targetChapter = updated.chapters.some((c) => c.id === targetChapterId)
+      ? targetChapterId
+      : updated.chapters[0]?.id ?? '';
+    let nextOffset = 0;
+    let direct: QuestionDraft | null = null;
+    if (questionId) {
+      direct = savedDraft ?? (await api<QuestionDraft>(`/api/v1/questions/${questionId}`));
+      const nextPosition = await api<QuestionPosition>(
+        `/api/v1/questions/${questionId}/position`,
+      );
+      targetChapter = direct.chapter_id;
+      nextOffset = Math.floor(nextPosition.index / PAGE_SIZE) * PAGE_SIZE;
+      setPosition(nextPosition);
+    }
+    const search = new URLSearchParams({
+      offset: String(nextOffset),
+      limit: String(PAGE_SIZE),
+    });
+    if (targetChapter) search.set('chapter_id', targetChapter);
+    const page = await api<QuestionPage>(`/api/v1/banks/${bankId}/questions?${search}`);
+    const next = new URLSearchParams(searchParams);
+    next.delete('questionId');
+    setSearchParams(next, { replace: true });
+    setChapterFilter(targetChapter);
+    setIssueFilter('');
+    setOffset(nextOffset);
+    setQuestions(page.items);
+    setTotalQuestions(page.total);
+    setDeepLinkedQuestion(direct);
+    const resolvedId = questionId ?? page.items[0]?.id ?? null;
+    setSelectedQuestionId(resolvedId);
+    if (!resolvedId) {
+      setDrawerOpen(false);
+    }
+    setEditorDirty(false);
+    if (!savedDraft) setEditorSession((value) => value + 1);
+    setPreviewRefreshKey((value) => value + 1);
+  }
+
+  async function moveQuestion(direction: 'up' | 'down') {
+    if (!bank || !selectedQuestion || !mayDiscard() || structurePending) return;
+    setStructurePending(true);
+    setStructureError(null);
+    try {
+      await api(`/api/v1/questions/${selectedQuestion.id}/move`, {
+        method: 'POST',
+        body: JSON.stringify({ bank_revision: bank.revision, direction }),
+      });
+      await showStructureResult(selectedQuestion.id);
+    } catch (err) {
+      setStructureError(
+        err instanceof ApiError ? err.message : 'Không thể di chuyển câu hỏi.',
+      );
+    } finally {
+      setStructurePending(false);
+    }
+  }
+
+  async function refreshQuestionsAfterCardDelete() {
+    const updated = await api<BankDetail>(`/api/v1/banks/${bankId}`);
+    setBank(updated);
+    setBankTitle(updated.title);
+    const buildSearch = (targetOffset: number) => {
+      const search = new URLSearchParams({
+        offset: String(targetOffset),
+        limit: String(PAGE_SIZE),
+      });
+      if (chapterFilter) search.set('chapter_id', chapterFilter);
+      if (issueFilter) search.set('issue_code', issueFilter);
+      return search;
+    };
+    let nextOffset = offset;
+    let page = await api<QuestionPage>(`/api/v1/banks/${bankId}/questions?${buildSearch(nextOffset)}`);
+    if (nextOffset > 0 && nextOffset >= page.total) {
+      nextOffset = Math.max(0, Math.floor((page.total - 1) / PAGE_SIZE) * PAGE_SIZE);
+      page = await api<QuestionPage>(`/api/v1/banks/${bankId}/questions?${buildSearch(nextOffset)}`);
+    }
+    setOffset(nextOffset);
+    setQuestions(page.items);
+    setTotalQuestions(page.total);
+    setDeepLinkedQuestion(null);
+    setSelectedQuestionId((prev) => {
+      if (prev && page.items.some((q) => q.id === prev)) return prev;
+      return page.items[0]?.id ?? null;
+    });
+    setEditorDirty(false);
+    setPreviewRefreshKey((value) => value + 1);
+  }
+
+  async function deleteQuestion() {
+    if (!bank || !deletingQuestion || structurePending) return;
+    setStructurePending(true);
+    setStructureError(null);
+    try {
+      const deletingFromDrawer = drawerOpen;
+      const nextId = position?.next_id ?? position?.previous_id ?? null;
+      await api(
+        `/api/v1/questions/${deletingQuestion.id}?bank_revision=${bank.revision}&revision=${deletingQuestion.revision}`,
+        { method: 'DELETE' },
+      );
+      setDeletingQuestion(null);
+      if (deletingFromDrawer) {
+        await showStructureResult(nextId, deletingQuestion.chapter_id);
+      } else {
+        await refreshQuestionsAfterCardDelete();
+      }
+    } catch (err) {
+      setStructureError(err instanceof ApiError ? err.message : 'Không thể xóa câu hỏi.');
+    } finally {
+      setStructurePending(false);
+    }
+  }
+
+  async function moveChapter(chapter: ChapterDraft, direction: 'up' | 'down') {
+    if (!bank || !mayDiscard() || structurePending) return;
+    setStructurePending(true);
+    setChapterError(null);
+    try {
+      const updated = await api<BankDetail>(`/api/v1/chapters/${chapter.id}/move`, {
+        method: 'POST',
+        body: JSON.stringify({ bank_revision: bank.revision, direction }),
+      });
+      setBank(updated);
+      await showStructureResult(selectedQuestionId);
+    } catch (err) {
+      setChapterError(err instanceof ApiError ? err.message : 'Không thể di chuyển chương.');
+    } finally {
+      setStructurePending(false);
+    }
+  }
+
+  async function prepareChapterDelete(chapter: ChapterDraft) {
+    if (!mayDiscard() || structurePending) return;
+    setStructurePending(true);
+    setChapterError(null);
+    try {
+      const page = await api<QuestionPage>(
+        `/api/v1/banks/${bankId}/questions?chapter_id=${chapter.id}&limit=1`,
+      );
+      setDeletingChapter({ chapter, count: page.total });
+      setChapterDeleteAction(page.total ? '' : 'empty_only');
+      setChapterDeleteTarget('');
+    } catch (err) {
+      setChapterError(err instanceof ApiError ? err.message : 'Không thể tải chương.');
+    } finally {
+      setStructurePending(false);
+    }
+  }
+
+  async function deleteChapter() {
+    if (!bank || !deletingChapter || !chapterDeleteAction || structurePending) return;
+    setStructurePending(true);
+    setChapterError(null);
+    try {
+      const search = new URLSearchParams({
+        bank_revision: String(bank.revision),
+        action: chapterDeleteAction,
+      });
+      if (chapterDeleteAction === 'move_questions') {
+        search.set('target_chapter_id', chapterDeleteTarget);
+      }
+      const selectedDeleted =
+        selectedQuestion?.chapter_id === deletingChapter.chapter.id &&
+        chapterDeleteAction !== 'move_questions';
+      await api(`/api/v1/chapters/${deletingChapter.chapter.id}?${search}`, {
+        method: 'DELETE',
+      });
+      setDeletingChapter(null);
+      setEditingChapter(null);
+      await showStructureResult(
+        selectedDeleted ? null : selectedQuestionId,
+        chapterDeleteTarget,
+      );
+    } catch (err) {
+      setChapterError(err instanceof ApiError ? err.message : 'Không thể xóa chương.');
+    } finally {
+      setStructurePending(false);
+    }
+  }
+
+  function handleSelectTab(nextTab: WorkspaceTab) {
+    if (drawerOpen && !mayDiscard()) return;
+    setDrawerOpen(false);
+    setActiveTab(nextTab);
+    if (searchParams.has('tab') || (nextTab !== 'merge' && searchParams.has('importId'))) {
+      const next = new URLSearchParams(searchParams);
+      if (nextTab === 'editor') {
+        next.delete('tab');
+      } else {
+        next.set('tab', nextTab);
+      }
+      if (nextTab !== 'merge') {
+        next.delete('importId');
+      }
+      setSearchParams(next, { replace: true });
+    }
+  }
+
+  function openQuestionDrawer(questionId: string) {
+    if (structurePending) return;
+    if (drawerOpen && questionId === selectedQuestionId) return;
+    if (drawerOpen && editorDirty && !mayDiscard()) return;
+    if (requestedQuestionId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('questionId');
+      setSearchParams(next, { replace: true });
+    }
+    setDeepLinkedQuestion(null);
+    setSelectedQuestionId(questionId);
+    setHasFormatReview(false);
+    setStructureError(null);
+    setEditorSaveState({ saveState: 'clean', imagePending: false });
+    setDrawerOpen(true);
+  }
+
+  function handleCloseDrawer() {
+    if (structurePending) return;
+    if (!mayDiscard()) return;
+    setEditorDirty(false);
+    setEditorSaveState({ saveState: 'clean', imagePending: false });
+    setDrawerOpen(false);
+    if (requestedQuestionId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('questionId');
+      setSearchParams(next, { replace: true });
+    }
+  }
+
+  async function handleSaveBankTitle(event: FormEvent) {
+    event.preventDefault();
+    if (!bank || !bankTitle.trim()) {
+      setBankTitleError('Vui lòng nhập tên bộ câu hỏi.');
+      return;
+    }
+    setBankTitleSaving(true);
+    setBankTitleError(null);
+    try {
+      const payload: UpdateBank = {
+        title: bankTitle.trim(),
+        revision: bank.revision,
+      };
+      const updated = await api<BankDetail>(`/api/v1/banks/${bank.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      setBank(updated);
+      setBankTitle(updated.title);
+      setRenameOpen(false);
+    } catch (err: unknown) {
+      setBankTitleError(
+        err instanceof ApiError ? err.message : 'Không thể lưu tên bộ câu hỏi.',
+      );
+    } finally {
+      setBankTitleSaving(false);
+    }
+  }
+
+  async function handleDeleteBank() {
+    if (!bank || deletingBank) return;
+    setDeletingBank(true);
+    setDeleteBankError(null);
+    try {
+      await api<void>(`/api/v1/banks/${bank.id}`, { method: 'DELETE' });
+      setDeleteBankOpen(false);
+      navigate('/banks');
+    } catch (err: unknown) {
+      setDeleteBankError(
+        err instanceof ApiError ? err.message : 'Không thể xóa bộ câu hỏi.',
+      );
+    } finally {
+      setDeletingBank(false);
+    }
+  }
+
+  async function handleCreateChapter(event: FormEvent) {
+    event.preventDefault();
+    setChapterError(null);
+    if (!bank || structurePending) return;
+    if (!newChapterTitle.trim()) {
+      setChapterError('Vui lòng nhập tên chương.');
+      return;
+    }
+    setStructurePending(true);
+    try {
+      const payload: CreateChapter = {
+        bank_revision: bank.revision,
+        title: newChapterTitle.trim(),
+        ...chapterAnchor,
+      };
+      const updated = await api<BankDetail>(`/api/v1/banks/${bank.id}/chapters`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setBank(updated);
+      setNewChapterTitle('');
+      setChapterAnchor({});
+      setChaptersOpen(false);
+    } catch (err: unknown) {
+      setChapterError(err instanceof ApiError ? err.message : 'Không thể tạo chương mới.');
+    } finally {
+      setStructurePending(false);
+    }
+  }
+
+  async function handleSaveChapter(event: FormEvent) {
+    event.preventDefault();
+    setChapterError(null);
+    if (!bank || !editingChapter) return;
+    if (!editingChapter.title.trim()) {
+      setChapterError('Vui lòng nhập tên chương.');
+      return;
+    }
+    try {
+      const payload: UpdateChapter = {
+        bank_revision: bank.revision,
+        title: editingChapter.title.trim(),
+        order: editingChapter.order,
+      };
+      const updated = await api<BankDetail>(`/api/v1/chapters/${editingChapter.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      setBank(updated);
+      setEditingChapter(null);
+    } catch (err: unknown) {
+      setChapterError(err instanceof ApiError ? err.message : 'Không thể cập nhật chương.');
+    }
+  }
+
+  async function handleCreateQuestion(anchor?: 'before_id' | 'after_id') {
+    if (!bank || bank.chapters.length === 0 || structurePending || !mayDiscard()) return;
+    setError(null);
+    const targetChapter =
+      anchor && selectedQuestion
+        ? selectedQuestion.chapter_id
+        : chapterFilter || bank.chapters[0].id;
+    const choiceAId = createRequestId();
+    const choiceBId = createRequestId();
+    const payload: CreateQuestion = {
+      bank_revision: bank.revision,
+      ...(anchor && selectedQuestion ? { [anchor]: selectedQuestion.id } : {}),
+      question: {
+        id: createRequestId(),
+        chapter_id: targetChapter,
+        source_number: null,
+        stem: plainTextToRuns('Câu hỏi mới'),
+        choices: [
+          { id: choiceAId, content: plainTextToRuns('Lựa chọn A'), source_refs: [] },
+          { id: choiceBId, content: plainTextToRuns('Lựa chọn B'), source_refs: [] },
+        ],
+        choice_format_decisions: {},
+        correct_choice_id: null,
+        explanation: [],
+        source_refs: [],
+        answer_evidence: [],
+        issues: [],
+        revision: 1,
+      },
+    };
+    setStructurePending(true);
+    setStructureError(null);
+    try {
+      const created = await api<QuestionDraft>(`/api/v1/banks/${bank.id}/questions`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      await showStructureResult(created.id);
+      setDrawerOpen(true);
+    } catch (err: unknown) {
+      setStructureError(
+        err instanceof ApiError ? err.message : 'Không thể tạo câu hỏi thủ công.',
+      );
+    } finally {
+      setStructurePending(false);
+    }
+  }
+
+  function openRestructureForm() {
+    if (!bank) return;
+    setRestructureError(null);
+    const initialIds = selectedQuestion ? [selectedQuestion.id] : [];
+    setRestructureTargetIds(initialIds);
+    setReplacements([
+      {
+        id: createRequestId(),
+        chapterId: selectedQuestion?.chapter_id ?? bank.chapters[0]?.id ?? '',
+        stem: selectedQuestion ? runsToPlainText(selectedQuestion.stem) : '',
+        choicesText: selectedQuestion
+          ? selectedQuestion.choices.map((c) => runsToPlainText(c.content)).join('\n')
+          : 'Lựa chọn 1\nLựa chọn 2',
+      },
+    ]);
+    setRestructureOpen(true);
+  }
+
+  async function handleSubmitRestructure(event: FormEvent) {
+    event.preventDefault();
+    setRestructureError(null);
+    if (!bank || restructureTargetIds.length === 0 || replacements.length === 0) {
+      setRestructureError('Vui lòng chọn ít nhất một câu hỏi cần gộp/tách và nhập câu thay thế.');
+      return;
+    }
+
+    const originals = deepLinkedQuestion ? [...questions, deepLinkedQuestion] : questions;
+    if (
+      originals.some(
+        (q) =>
+          restructureTargetIds.includes(q.id) &&
+          (q.stem_images?.length || q.choices.some((choice) => choice.images?.length)),
+      )
+    ) {
+      setRestructureError(
+        'Chưa hỗ trợ gộp hoặc tách câu hỏi có ảnh tại đây. Các câu hỏi gốc và ảnh vẫn được giữ nguyên; hãy dùng trình biên tập câu hỏi để chỉnh sửa.',
+      );
+      return;
+    }
+
+    const preservedRefs = questions
+      .filter((q) => restructureTargetIds.includes(q.id))
+      .flatMap((q) => [
+        ...(q.source_refs ?? []),
+        ...q.choices.flatMap((c) => c.source_refs ?? []),
+      ]);
+    const payload: RestructureRequest = {
+      bank_revision: bank.revision,
+      question_ids: restructureTargetIds,
+      source_block_ids: [],
+      replacements: replacements.map((row, idx) => ({
+        id: createRequestId(),
+        chapter_id: row.chapterId || bank.chapters[0]?.id || '',
+        source_number: null,
+        stem: plainTextToRuns(row.stem.trim()),
+        choices: row.choicesText
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => ({
+            id: createRequestId(),
+            content: plainTextToRuns(line),
+            source_refs: [],
+          })),
+        choice_format_decisions: {},
+        correct_choice_id: null,
+        explanation: [],
+        source_refs: idx === 0 ? preservedRefs : [],
+        answer_evidence: [],
+        issues: [],
+        revision: 1,
+      })),
+    };
+
+    try {
+      await api<RestructureResult>(`/api/v1/banks/${bank.id}/restructure`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setRestructureOpen(false);
+      await loadBank();
+      await loadQuestions();
+    } catch (err: unknown) {
+      setRestructureError(err instanceof ApiError ? err.message : 'Không thể gộp/tách câu hỏi.');
+    }
+  }
+
+  function toggleMoreMenu(event: ReactMouseEvent<HTMLButtonElement>) {
+    const trigger = event.currentTarget;
+    setMoreMenuTrigger((prev) => (prev ? null : trigger));
+  }
+
+  function openSourceForQuestion(q?: QuestionDraft | null) {
+    setSourceRefsOverride(q?.source_refs);
+    setSourceOpen(true);
+  }
+
+  function getMathWarning(q?: QuestionDraft | null) {
+    if (!q?.issues?.length) return null;
+    const issue = q.issues.find((i) => i.code === 'pdf_complex_math_suspected');
+    if (!issue) return null;
+    const ref =
+      issue.source_refs?.find((r) => r.page != null) ??
+      issue.source_refs?.[0] ??
+      q.source_refs?.find((r) => r.page != null) ??
+      null;
+    const page = typeof ref?.page === 'number' && ref.page >= 1 ? ref.page : null;
+    const bbox =
+      Array.isArray(ref?.bbox) &&
+      ref.bbox.length === 4 &&
+      ref.bbox.every((n) => typeof n === 'number' && Number.isFinite(n))
+        ? (ref.bbox as [number, number, number, number])
+        : null;
+    return { issue, page, bbox, documentId: ref?.document_id ?? null };
+  }
+
+  function openPdfRegionForQuestion(q: QuestionDraft) {
+    const warning = getMathWarning(q);
+    if (!warning) return;
+    const matchedSource = warning.documentId
+      ? bank?.sources?.find((s) => s.id === warning.documentId)
+      : undefined;
+    const matchedJob =
+      (matchedSource &&
+        imageJobs.find(
+          (j) => j.filename === matchedSource.filename && j.role === matchedSource.role,
+        )) ??
+      (matchedSource && imageJobs.find((j) => j.filename === matchedSource.filename)) ??
+      imageJobs.find((j) => Boolean(j.filename && /\.pdf$/i.test(j.filename))) ??
+      imageJobs[0];
+    if (matchedJob) {
+      setImageImportId(matchedJob.id);
+    }
+    setPendingRegionTarget({
+      page: warning.page ?? 1,
+      bbox: warning.bbox,
+      nonce: Date.now(),
+    });
+    setImagesOpen(true);
+  }
+
+  const selectedMathWarning = getMathWarning(selectedQuestion);
+
+  function handleQuestionSaved(updated: QuestionDraft) {
+    setQuestions((prev) => prev.map((q) => (q.id === updated.id ? updated : q)));
+    setDeepLinkedQuestion((prev) => (prev && prev.id === updated.id ? updated : prev));
+    setPreviewRefreshKey((k) => k + 1);
+    if (selectedQuestion && updated.chapter_id !== selectedQuestion.chapter_id) {
+      void showStructureResult(updated.id, updated.chapter_id, updated).catch((err) =>
+        setStructureError(
+          err instanceof ApiError ? err.message : 'Không thể tải vị trí câu hỏi.',
+        ),
+      );
+    } else {
+      void loadBank();
+    }
+  }
+
+  async function dismissMathWarning() {
+    if (!selectedQuestion || editorDirty || structurePending) return;
+    setStructurePending(true);
+    setStructureError(null);
+    try {
+      const payload: UpdateQuestion = {
+        revision: selectedQuestion.revision,
+        question: {
+          ...selectedQuestion,
+          issues: (selectedQuestion.issues ?? []).filter(
+            (i) => i.code !== 'pdf_complex_math_suspected',
+          ),
+        },
+      };
+      const updated = await api<QuestionDraft>(`/api/v1/questions/${selectedQuestion.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      handleQuestionSaved(updated);
+      setEditorSession((value) => value + 1);
+    } catch (err: unknown) {
+      setStructureError(
+        err instanceof ApiError
+          ? err.message
+          : 'Không thể cập nhật trạng thái kiểm tra câu hỏi.',
+      );
+    } finally {
+      setStructurePending(false);
+    }
+  }
+
+  const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
+  const totalPages = Math.max(1, Math.ceil(totalQuestions / PAGE_SIZE));
+
+  const view: 'questions' | 'flow' | 'unclassified' =
+    activeTab === 'editor' ? 'questions' : activeTab === 'unclassified' ? 'unclassified' : 'flow';
+
+  const FLOW_STEPS: { id: WorkspaceTab; label: string }[] = [
+    { id: 'import', label: 'Nhập thêm tệp' },
+    { id: 'merge', label: 'Ghép đáp án' },
+    { id: 'undo', label: 'Hoàn tác ghép' },
+  ];
+
+  const segTransition = {
+    duration: reducedMotion ? 0 : 0.22,
+    ease: BANK_CONTENT_EASE,
+  };
+
+  const isFiltered = Boolean(questionSearch.trim() || chapterFilter || issueFilter);
+
+  return (
+    <div className="stack">
+      {/* Header gọn theo prototype */}
+      <header className="bank-head">
+        <div>
+          <h1>{bank ? bank.title : 'Đang tải bộ câu hỏi…'}</h1>
+          {bank && (
+            <div className="muted tabular">
+              {bank.question_count} câu · {bank.chapters.length} chương
+              {bank.issue_count > 0 ? ` · ${bank.issue_count} câu cần rà` : ''}
+            </div>
+          )}
+        </div>
+
+        <div className="actions">
+          <Link to={`/banks/${bankId}/exams`} className="btn btn-primary">
+            Tạo đề thi
+          </Link>
+          <button
+            type="button"
+            className="btn"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(moreMenuTrigger)}
+            onClick={toggleMoreMenu}
+          >
+            Thêm
+            <ChevronDown size={15} strokeWidth={1.75} className="chevron" aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+
+      {error && (
+        <div role="alert" className="alert">
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Popover menu "Thêm ▾" */}
+      {moreMenuTrigger && (
+        <div
+          ref={morePopoverRef}
+          id="popover"
+          className="u413"
+          role="menu"
+          aria-label="Thao tác bộ câu hỏi"
+          onKeyDown={onMoreMenuKeyDown}
+        >
+          <span ref={moreHighlightRef} className="moving-highlight" aria-hidden="true" />
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              closeMoreMenu(false);
+              setBankTitleError(null);
+              setBankTitle(bank?.title ?? '');
+              setRenameOpen(true);
+            }}
+            onFocus={(e) => moveHighlight(e.currentTarget)}
+            onPointerEnter={(e) => moveHighlight(e.currentTarget)}
+          >
+            <Edit3 size={18} strokeWidth={1.75} aria-hidden="true" />
+            <span>Đổi tên bộ</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              closeMoreMenu(false);
+              setChapterError(null);
+              setChaptersOpen(true);
+            }}
+            onFocus={(e) => moveHighlight(e.currentTarget)}
+            onPointerEnter={(e) => moveHighlight(e.currentTarget)}
+          >
+            <Layers size={18} strokeWidth={1.75} aria-hidden="true" />
+            <span>Quản lý chương</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              closeMoreMenu(false);
+              openSourceForQuestion(selectedQuestion);
+            }}
+            onFocus={(e) => moveHighlight(e.currentTarget)}
+            onPointerEnter={(e) => moveHighlight(e.currentTarget)}
+          >
+            <FileText size={18} strokeWidth={1.75} aria-hidden="true" />
+            <span>Mở tài liệu gốc</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              closeMoreMenu(false);
+              openRestructureForm();
+            }}
+            onFocus={(e) => moveHighlight(e.currentTarget)}
+            onPointerEnter={(e) => moveHighlight(e.currentTarget)}
+          >
+            <Merge size={18} strokeWidth={1.75} aria-hidden="true" />
+            <span>Gộp / tách câu hỏi</span>
+          </button>
+          {hasImageTray && (
+            <button
+              type="button"
+              className="menu-item"
+              role="menuitem"
+              onClick={() => {
+                closeMoreMenu(false);
+                setImagesOpen((v) => !v);
+              }}
+              onFocus={(e) => moveHighlight(e.currentTarget)}
+              onPointerEnter={(e) => moveHighlight(e.currentTarget)}
+            >
+              <ImageIcon size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>{imagesOpen ? 'Đóng khay ảnh' : 'Ảnh từ tài liệu'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="menu-item danger"
+            role="menuitem"
+            onClick={() => {
+              closeMoreMenu(false);
+              setDeleteBankError(null);
+              setDeleteBankOpen(true);
+            }}
+            onFocus={(e) => moveHighlight(e.currentTarget)}
+            onPointerEnter={(e) => moveHighlight(e.currentTarget)}
+          >
+            <Trash2 size={18} strokeWidth={1.75} aria-hidden="true" />
+            <span>Xóa bộ câu hỏi</span>
+          </button>
+        </div>
+      )}
+
+      {/* Sub-tabs */}
+      <LayoutGroup id="review-main-tabs">
+        <nav className="bank-tabs" role="tablist" aria-label="Khu vực làm việc">
+          <button
+            type="button"
+            role="tab"
+            className="seg-btn"
+            aria-selected={view === 'questions'}
+            onClick={() => handleSelectTab('editor')}
+          >
+            {view === 'questions' && (
+              <motion.span
+                layoutId="review-main-tab-indicator"
+                className="seg-indicator seg-indicator-pill"
+                transition={segTransition}
+                aria-hidden="true"
+              />
+            )}
+            <span className="seg-label">Câu hỏi</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="seg-btn"
+            aria-selected={view === 'flow'}
+            onClick={() => handleSelectTab(view === 'flow' ? activeTab : 'import')}
+          >
+            {view === 'flow' && (
+              <motion.span
+                layoutId="review-main-tab-indicator"
+                className="seg-indicator seg-indicator-pill"
+                transition={segTransition}
+                aria-hidden="true"
+              />
+            )}
+            <span className="seg-label">Nhập &amp; Ghép đáp án</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="seg-btn"
+            aria-selected={view === 'unclassified'}
+            onClick={() => handleSelectTab('unclassified')}
+          >
+            {view === 'unclassified' && (
+              <motion.span
+                layoutId="review-main-tab-indicator"
+                className="seg-indicator seg-indicator-pill"
+                transition={segTransition}
+                aria-hidden="true"
+              />
+            )}
+            <span className="seg-label">Chưa phân loại</span>
+          </button>
+          {hasImageTray && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ marginLeft: 'auto' }}
+              aria-expanded={imagesOpen}
+              onClick={() => setImagesOpen((v) => !v)}
+            >
+              <ImageIcon size={15} strokeWidth={1.75} aria-hidden="true" />
+              {imagesOpen ? 'Đóng khay ảnh' : 'Ảnh từ tài liệu'}
+            </button>
+          )}
+        </nav>
+      </LayoutGroup>
+
+      {/* Inline image tray when drawer is closed (when drawer is open, tray renders inside drawer so editor never unmounts) */}
+      {imagesOpen && !drawerOpen && (
+        <aside className="surface stack" aria-label="Khay rà ảnh">
+          {imageJobs.length > 0 ? (
+            <>
+              <label className="field" style={{ maxWidth: 360 }}>
+                Nguồn nhập
+                <Select
+                  className="select"
+                  value={imageImportId}
+                  onChange={(value) => setImageImportId(value)}
+                  options={imageJobs.map((j) => ({
+                    value: j.id,
+                    label: j.filename ?? 'Tệp đã nhập',
+                  }))}
+                />
+              </label>
+              {imageImportId && (
+                <ImportedImageReview
+                  key={imageImportId}
+                  bankId={bankId}
+                  importId={imageImportId}
+                  dirty={editorDirty}
+                  initialRegionTarget={pendingRegionTarget}
+                />
+              )}
+            </>
+          ) : (
+            <p className="muted" style={{ margin: 0 }}>
+              Chưa có tài liệu nào được nhập vào bộ này.
+            </p>
+          )}
+        </aside>
+      )}
+
+      {/* Region content */}
+      <section ref={bankPaneRef} id="bank-pane" aria-label="Nội dung bộ câu hỏi">
+        {view === 'questions' && (
+          <motion.div
+            key="editor"
+            className="stack"
+            initial={reducedMotion ? false : { opacity: 0, y: 5 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: reducedMotion ? 0 : 0.18, ease: BANK_CONTENT_EASE }}
+          >
+            <div className="question-tools">
+              <div className="actions question-tools-filters">
+                <div className="search-box">
+                  <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <input
+                    id="question-search"
+                    aria-label="Tìm câu hỏi trong bộ"
+                    placeholder="Tìm nội dung câu hỏi…"
+                    value={questionSearch}
+                    onChange={(e) => setQuestionSearch(e.target.value)}
+                  />
+                  {questionSearch && (
+                    <button
+                      type="button"
+                      className="search-clear"
+                      aria-label="Xóa tìm kiếm câu hỏi"
+                      onClick={() => setQuestionSearch('')}
+                    >
+                      <X size={15} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                <Select
+                  id="question-chapter"
+                  className="select question-chapter-select"
+                  aria-label="Lọc theo chương"
+                  value={chapterFilter}
+                  onChange={(value) => {
+                    if (!mayDiscard() || structurePending) return;
+                    setChapterFilter(value);
+                    setOffset(0);
+                  }}
+                  options={[
+                    { value: '', label: 'Tất cả chương' },
+                    ...(bank?.chapters.map((chapter) => ({
+                      value: chapter.id,
+                      label: `${chapter.order}. ${chapter.title}`,
+                    })) ?? []),
+                  ]}
+                />
+
+                <Select
+                  id="issue-filter"
+                  className="select question-issue-select"
+                  aria-label="Lọc theo mã lỗi rà soát"
+                  value={issueFilter}
+                  onChange={(value) => {
+                    if (!mayDiscard() || structurePending) return;
+                    setIssueFilter(value);
+                    setOffset(0);
+                  }}
+                  options={[
+                    { value: '', label: 'Tất cả câu hỏi' },
+                    { value: 'missing_answer', label: 'Chưa có đáp án' },
+                    { value: 'format_review', label: 'Cần rà soát định dạng' },
+                    { value: 'choice_count_warning', label: 'Cảnh báo số lựa chọn' },
+                    { value: 'pdf_complex_math_suspected', label: 'Nghi có công thức toán khó đọc' },
+                  ]}
+                />
+              </div>
+
+              <div className="actions question-tools-actions">
+                <button type="button" className="btn" onClick={openRestructureForm}>
+                  <Merge size={16} strokeWidth={1.75} aria-hidden="true" />
+                  Gộp / tách câu hỏi
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!bank || bank.chapters.length === 0 || structurePending}
+                  onClick={() => void handleCreateQuestion()}
+                >
+                  <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+                  Thêm câu hỏi mới
+                </button>
+              </div>
+            </div>
+
+            {structureError && !drawerOpen && !deletingQuestion && (
+              <OperationError message={structureError} />
+            )}
+
+            <p className="field-hint tabular" style={{ margin: 0 }}>
+              Hiện {visibleQuestions.length}/{totalQuestions} câu
+              {questionSearch.trim() && totalQuestions > questions.length
+                ? ` · đang tìm trên ${questions.length} câu của trang hiện tại`
+                : ''}
+            </p>
+
+            {bank && !bank.chapters.length && totalQuestions === 0 ? (
+              <div className="surface empty">
+                <h2>Bộ câu hỏi chưa có chương</h2>
+                <p className="muted">
+                  Mở Quản lý chương để thêm chương đầu tiên trước khi thêm câu hỏi.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setChapterError(null);
+                    setChaptersOpen(true);
+                  }}
+                >
+                  Quản lý chương
+                </button>
+              </div>
+            ) : visibleQuestions.length === 0 ? (
+              <div className="surface empty">
+                <h2>
+                  {isFiltered ? 'Không có câu phù hợp' : 'Chưa có câu hỏi nào'}
+                </h2>
+                <p className="muted">
+                  {isFiltered
+                    ? 'Thử bỏ bớt bộ lọc chương, mã lỗi hoặc từ khóa tìm kiếm.'
+                    : 'Thêm câu đầu tiên hoặc nhập tài liệu vào bộ này.'}
+                </p>
+                <div className="actions" style={{ justifyContent: 'center' }}>
+                  {isFiltered ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        if (!mayDiscard() || structurePending) return;
+                        setQuestionSearch('');
+                        setChapterFilter('');
+                        setIssueFilter('');
+                        setOffset(0);
+                      }}
+                    >
+                      Bỏ lọc câu hỏi
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={!bank || bank.chapters.length === 0 || structurePending}
+                        onClick={() => void handleCreateQuestion()}
+                      >
+                        Thêm câu đầu tiên
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => handleSelectTab('import')}
+                      >
+                        Nhập vào bộ
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="q-stream">
+                {visibleQuestions.map((q, idx) => {
+                  const listIdx = questions.indexOf(q);
+                  const displayNumber = q.bank_position ?? offset + (listIdx >= 0 ? listIdx : idx) + 1;
+                  return (
+                  <article
+                    key={q.id}
+                    className="q-doc-card"
+                    data-question={q.id}
+                  >
+                    <div className="q-doc-top">
+                      <div className="q-doc-stem">
+                        <span className="q-num tabular">
+                          Câu {displayNumber}
+                        </span>
+                        <TextRuns
+                          runs={q.stem}
+                          images={q.stem_images}
+                          imageUrl={ownerImageUrl}
+                          emptyText={
+                            q.stem_images?.length ? undefined : '(Chưa có đề bài)'
+                          }
+                        />
+                      </div>
+                      <div className="q-doc-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          aria-label={`Sửa Câu ${displayNumber}`}
+                          onClick={() => openQuestionDrawer(q.id)}
+                        >
+                          Sửa
+                        </button>
+                        <button
+                          type="button"
+                          className="q-doc-delete"
+                          disabled={structurePending}
+                          aria-label={`Xóa Câu ${displayNumber}`}
+                          title={`Xóa Câu ${displayNumber}`}
+                          onClick={() => {
+                            if (mayDiscard()) {
+                              setStructureError(null);
+                              setDeletingQuestion(q);
+                            }
+                          }}
+                        >
+                          <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {q.issues && q.issues.length > 0 && (() => {
+                      const mathWarning = getMathWarning(q);
+                      return (
+                        <div className="actions">
+                          {q.issues.map((issue, iIdx) => (
+                            <span key={`${issue.code}-${iIdx}`} className="badge badge-warn">
+                              {formatQuestionIssueBadge(issue)}
+                            </span>
+                          ))}
+                          {mathWarning && (hasImageTray || imageJobs.length > 0) && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => openPdfRegionForQuestion(q)}
+                            >
+                              <Crop size={14} strokeWidth={1.75} aria-hidden="true" />
+                              {mathWarning.page != null
+                                ? `Cắt vùng ảnh trang ${mathWarning.page}`
+                                : 'Cắt vùng ảnh PDF'}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    <QuestionImages
+                      images={filterNonInlineImages(q.stem_images, q.stem)}
+                      imageUrl={ownerImageUrl}
+                    />
+
+                    <div className="q-choices-grid">
+                      {q.choices.map((choice, cIdx) => {
+                        const isCorrect = q.correct_choice_id === choice.id;
+                        const renderedChoiceRuns = choiceContent(choice.content, cIdx);
+                        return (
+                          <div
+                            key={choice.id}
+                            className={`q-choice-pill${isCorrect ? ' correct' : ''}`}
+                          >
+                            <span className="choice-key">
+                              {CHOICE_LETTERS[cIdx] ?? cIdx + 1}
+                            </span>
+                            <div className="clean-choice-content" style={{ flex: 1 }}>
+                              <TextRuns
+                                runs={renderedChoiceRuns}
+                                images={choice.images}
+                                imageUrl={ownerImageUrl}
+                                emptyText={choice.images?.length ? undefined : '(Trống)'}
+                              />
+                              <QuestionImages
+                                images={filterNonInlineImages(choice.images, renderedChoiceRuns)}
+                                imageUrl={ownerImageUrl}
+                              />
+                            </div>
+                            {isCorrect && (
+                              <>
+                                <Check size={14} strokeWidth={2} aria-hidden="true" />
+                                <span className="sr-only"> · Đáp án đúng</span>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="actions">
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        {chapterMap.get(q.chapter_id) ?? 'Chương'}
+                      </span>
+                      <span className="q-source">
+                        Số trong tài liệu: {q.source_number ?? 'Không có'}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => openSourceForQuestion(q)}
+                      >
+                        Đối chiếu nguồn
+                      </button>
+                    </div>
+                  </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {totalQuestions > PAGE_SIZE && (
+              <LayoutGroup id="review-pagination">
+                <nav className="pagination" aria-label="Phân trang câu hỏi">
+                  <button
+                    type="button"
+                    disabled={offset === 0}
+                    aria-label="Trang trước"
+                    onClick={() => {
+                      if (mayDiscard() && !structurePending) {
+                        setOffset((o) => Math.max(0, o - PAGE_SIZE));
+                      }
+                    }}
+                  >
+                    <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      aria-current={pageNum === currentPage ? 'page' : undefined}
+                      aria-label={`Trang ${pageNum}`}
+                      onClick={() => {
+                        if (mayDiscard() && !structurePending) {
+                          setOffset((pageNum - 1) * PAGE_SIZE);
+                        }
+                      }}
+                    >
+                      {pageNum === currentPage && (
+                        <motion.span
+                          layoutId="review-pagination-active"
+                          className="pagination-active-bg"
+                          transition={segTransition}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="pagination-label">{pageNum}</span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={offset + PAGE_SIZE >= totalQuestions}
+                    aria-label="Trang sau"
+                    onClick={() => {
+                      if (mayDiscard() && !structurePending) {
+                        setOffset((o) => o + PAGE_SIZE);
+                      }
+                    }}
+                  >
+                    <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </nav>
+              </LayoutGroup>
+            )}
+          </motion.div>
+        )}
+
+        {view === 'flow' && bank && (
+          <div className="stack">
+            <LayoutGroup id="review-subtabs">
+              <div className="step-tabs" role="tablist" aria-label="Các bước nhập và ghép đáp án">
+                {FLOW_STEPS.map((step) => {
+                  const selected = activeTab === step.id;
+                  return (
+                    <button
+                      key={step.id}
+                      type="button"
+                      role="tab"
+                      className="step-tab seg-btn"
+                      aria-selected={selected}
+                      onClick={() => handleSelectTab(step.id)}
+                    >
+                      {selected && (
+                        <motion.span
+                          layoutId="review-subtab-indicator"
+                          className="seg-indicator"
+                          transition={segTransition}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="seg-label">{step.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </LayoutGroup>
+
+            <motion.div
+              key={activeTab}
+              initial={reducedMotion ? false : { opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: reducedMotion ? 0 : 0.18, ease: BANK_CONTENT_EASE }}
+            >
+              {activeTab === 'import' && (
+                <ImportForm
+                  defaultBankId={bank.id}
+                  banks={[
+                    {
+                      id: bank.id,
+                      title: bank.title,
+                      revision: bank.revision,
+                      question_count: bank.question_count,
+                      issue_count: bank.issue_count,
+                      created_at: bank.created_at,
+                    },
+                  ]}
+                />
+              )}
+
+              {activeTab === 'merge' && (
+                <MergeReview
+                  bankId={bank.id}
+                  bankRevision={bank.revision}
+                  chapters={bank.chapters}
+                  initialImportId={requestedImportId}
+                  onMerged={(res) => {
+                    setLastOperationId(res.operation_id);
+                    void loadBank();
+                    void loadQuestions();
+                  }}
+                />
+              )}
+
+              {activeTab === 'undo' && (
+                <UndoReview
+                  bankRevision={bank.revision}
+                  initialOperationId={lastOperationId}
+                  onUndone={() => {
+                    void loadBank();
+                    void loadQuestions();
+                  }}
+                />
+              )}
+            </motion.div>
+          </div>
+        )}
+
+        {view === 'unclassified' && bank && (
+          <motion.div
+            key="unclassified"
+            initial={reducedMotion ? false : { opacity: 0, y: 5 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: reducedMotion ? 0 : 0.18, ease: BANK_CONTENT_EASE }}
+          >
+            <UnclassifiedPanel
+              bankId={bank.id}
+              bankRevision={bank.revision}
+              chapters={bank.chapters}
+              onRestructured={() => {
+                void loadBank();
+                void loadQuestions();
+              }}
+            />
+          </motion.div>
+        )}
+      </section>
+
+      {/* Centered Modal for QuestionEditor + CleanPreview */}
+      {drawerOpen && selectedQuestion && bank && (
+        <Modal
+          variant="dialog"
+          className="modal-editor"
+          title={selectedQuestionNumber !== '' ? `Chỉnh sửa Câu ${selectedQuestionNumber}` : 'Chỉnh sửa câu hỏi'}
+          onClose={handleCloseDrawer}
+          footer={
+            <div className="modal-editor-foot">
+              <div className="modal-editor-status">
+                {editorSaveState.saveState === 'dirty' && <span className="badge badge-warn">Chưa lưu</span>}
+                {editorSaveState.saveState === 'saving' && <span className="badge badge-warn">Đang lưu</span>}
+                {editorSaveState.saveState === 'saved' && <span className="badge badge-ok">Đã lưu</span>}
+                {editorSaveState.saveState === 'error' && <span className="badge badge-err">Lỗi</span>}
+              </div>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={structurePending}
+                  onClick={handleCloseDrawer}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={
+                    editorSaveState.saveState === 'saving' ||
+                    editorSaveState.imagePending ||
+                    structurePending
+                  }
+                  onClick={() => editorSaveRef.current?.()}
+                >
+                  Lưu nháp
+                </button>
+              </div>
+            </div>
+          }
+        >
+          <div className="actions position-actions" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={structurePending}
+              onClick={() => void handleCreateQuestion('before_id')}
+            >
+              Chèn câu trước
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={structurePending}
+              onClick={() => void handleCreateQuestion('after_id')}
+            >
+              Chèn câu sau
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="Đưa câu lên"
+              disabled={structurePending || !position || position.index === 0}
+              onClick={() => void moveQuestion('up')}
+            >
+              <ArrowUp size={16} strokeWidth={1.75} aria-hidden="true" />
+              Lên
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="Đưa câu xuống"
+              disabled={
+                structurePending || !position || position.index + 1 >= position.total
+              }
+              onClick={() => void moveQuestion('down')}
+            >
+              <ArrowDown size={16} strokeWidth={1.75} aria-hidden="true" />
+              Xuống
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              disabled={structurePending || !position}
+              onClick={() => {
+                if (mayDiscard()) {
+                  setStructureError(null);
+                  setDeletingQuestion(selectedQuestion);
+                }
+              }}
+            >
+              <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+              Xóa câu
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => openSourceForQuestion(selectedQuestion)}
+            >
+              <PanelRight size={16} strokeWidth={1.75} aria-hidden="true" />
+              Đối chiếu nguồn
+            </button>
+            {hasImageTray && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-expanded={imagesOpen}
+                onClick={() => setImagesOpen((v) => !v)}
+              >
+                <ImageIcon size={16} strokeWidth={1.75} aria-hidden="true" />
+                {imagesOpen ? 'Đóng khay ảnh' : 'Ảnh từ tài liệu'}
+              </button>
+            )}
+          </div>
+
+          {structurePending && <p role="status">Đang cập nhật cấu trúc…</p>}
+          {structureError && !deletingQuestion && <OperationError message={structureError} />}
+
+          {selectedMathWarning && (
+            <div className="notice warn row-between" style={{ gap: 12, flexWrap: 'wrap' }}>
+              <span>
+                Nghi có công thức toán học khó đọc từ PDF — hãy kiểm tra hoặc cắt vùng ảnh.
+                {selectedMathWarning.page != null ? ` (Trang ${selectedMathWarning.page})` : ''}
+              </span>
+              <div className="actions">
+                {(hasImageTray || imageJobs.length > 0) && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => openPdfRegionForQuestion(selectedQuestion)}
+                  >
+                    <Crop size={14} strokeWidth={1.75} aria-hidden="true" />
+                    {selectedMathWarning.page != null
+                      ? `Mở cắt vùng ảnh trang ${selectedMathWarning.page}`
+                      : 'Mở cắt vùng ảnh'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={editorDirty || structurePending}
+                  title={
+                    editorDirty
+                      ? 'Hãy lưu thay đổi nháp trước khi đánh dấu đã kiểm tra'
+                      : undefined
+                  }
+                  onClick={() => void dismissMathWarning()}
+                >
+                  <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+                  Đã kiểm tra
+                </button>
+              </div>
+            </div>
+          )}
+
+          {imagesOpen && (
+            <aside className="surface stack" aria-label="Khay rà ảnh">
+              {imageJobs.length > 0 ? (
+                <>
+                  <label className="field">
+                    Nguồn nhập
+                    <Select
+                      className="select"
+                      value={imageImportId}
+                      onChange={(value) => setImageImportId(value)}
+                      options={imageJobs.map((j) => ({
+                        value: j.id,
+                        label: j.filename ?? 'Tệp đã nhập',
+                      }))}
+                    />
+                  </label>
+                  {imageImportId && (
+                    <ImportedImageReview
+                      key={imageImportId}
+                      bankId={bankId}
+                      importId={imageImportId}
+                      dirty={editorDirty}
+                      initialRegionTarget={pendingRegionTarget}
+                    />
+                  )}
+                </>
+              ) : (
+                <p className="muted" style={{ margin: 0 }}>
+                  Chưa có tài liệu nào được nhập vào bộ này.
+                </p>
+              )}
+            </aside>
+          )}
+
+          <fieldset className="structure-editor" disabled={structurePending}>
+            <QuestionEditor
+              key={`${selectedQuestion.id}-${editorSession}`}
+              bankId={bank.id}
+              question={selectedQuestion}
+              chapters={bank.chapters}
+              displayNumber={selectedQuestionNumber}
+              hasFormatReview={hasFormatReview}
+              hideSaveAction
+              saveTriggerRef={editorSaveRef}
+              onSaveStateChange={setEditorSaveState}
+              onDirtyChange={setEditorDirty}
+              onSaved={handleQuestionSaved}
+            />
+          </fieldset>
+
+          <CleanPreview
+            questionId={selectedQuestion.id}
+            refreshKey={previewRefreshKey}
+            onFormatReviewDetected={setHasFormatReview}
+          />
+        </Modal>
+      )}
+
+      {/* Slide-Over Drawer for SourcePanel */}
+      {sourceOpen && (
+        <Modal
+          variant="drawer"
+          title="Đối chiếu nguồn gốc"
+          onClose={() => setSourceOpen(false)}
+        >
+          <SourcePanel
+            sources={bank?.sources ?? []}
+            activeSourceRefs={sourceRefsOverride ?? selectedQuestion?.source_refs}
+            onCloseMobile={() => setSourceOpen(false)}
+          />
+        </Modal>
+      )}
+
+      {/* Rename Bank Modal */}
+      {renameOpen && bank && (
+        <Modal
+          title="Đổi tên bộ câu hỏi"
+          onClose={() => {
+            if (!bankTitleSaving) setRenameOpen(false);
+          }}
+        >
+          <form className="stack" onSubmit={handleSaveBankTitle}>
+            <div className="field">
+              <label htmlFor="bank-title-input">Tên bộ câu hỏi</label>
+              <input
+                id="bank-title-input"
+                className="input"
+                value={bankTitle}
+                maxLength={200}
+                required
+                disabled={bankTitleSaving}
+                onChange={(e) => {
+                  setBankTitle(e.target.value);
+                  setBankTitleError(null);
+                }}
+              />
+            </div>
+            {bankTitleError && <OperationError message={bankTitleError} />}
+            <div className="actions" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn"
+                disabled={bankTitleSaving}
+                onClick={() => setRenameOpen(false)}
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={bankTitleSaving}
+              >
+                {bankTitleSaving ? 'Đang lưu...' : 'Lưu tên bộ'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Delete Bank Modal */}
+      {deleteBankOpen && bank && (
+        <Modal
+          title="Xóa bộ câu hỏi?"
+          onClose={() => {
+            if (!deletingBank) setDeleteBankOpen(false);
+          }}
+        >
+          <div className="stack">
+            <p style={{ margin: 0 }}>
+              <strong>{bank.title}</strong>
+            </p>
+            <p className="muted" style={{ margin: 0 }}>
+              Xóa bộ sẽ xóa toàn bộ câu hỏi và tệp nguồn bên trong, không thể hoàn tác.
+            </p>
+            {deleteBankError && <OperationError message={deleteBankError} />}
+            <div className="actions" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn"
+                disabled={deletingBank}
+                onClick={() => setDeleteBankOpen(false)}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={deletingBank}
+                onClick={() => void handleDeleteBank()}
+              >
+                {deletingBank ? 'Đang xóa...' : 'Xác nhận xóa'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Chapters Management Modal */}
+      {chaptersOpen && bank && (
+        <Modal
+          title="Quản lý chương"
+          onClose={() => {
+            if (!structurePending) {
+              setChaptersOpen(false);
+              setEditingChapter(null);
+              setDeletingChapter(null);
+              setChapterAnchor({});
+            }
+          }}
+        >
+          {chapterError && <OperationError message={chapterError} />}
+          {structurePending && <p role="status">Đang cập nhật cấu trúc…</p>}
+
+          <form className="stack-sm" onSubmit={handleCreateChapter}>
+            <div className="field">
+              <label htmlFor="new-chapter-title">
+                {chapterAnchor.before_id
+                  ? 'Chèn chương trước'
+                  : chapterAnchor.after_id
+                    ? 'Chèn chương sau'
+                    : 'Thêm chương mới'}
+              </label>
+              <input
+                id="new-chapter-title"
+                className="input"
+                value={newChapterTitle}
+                onChange={(e) => setNewChapterTitle(e.target.value)}
+                placeholder="Nhập tên chương"
+              />
+            </div>
+            <div className="actions">
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={structurePending}
+              >
+                Thêm chương
+              </button>
+            </div>
+          </form>
+
+          {bank.chapters.length > 0 && (
+            <ul className="chapter-edit-list">
+              {bank.chapters.map((chapter, index) => (
+                <li key={chapter.id} className="chapter-line">
+                  <div>
+                    <strong>
+                      {chapter.order}. {chapter.title}
+                    </strong>
+                  </div>
+                  <div className="actions structure-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={structurePending}
+                      onClick={() => {
+                        setChapterError(null);
+                        setEditingChapter(chapter);
+                      }}
+                    >
+                      Sửa
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={structurePending}
+                      aria-label={`Chèn chương trước ${chapter.title}`}
+                      onClick={() => {
+                        setChapterAnchor({ before_id: chapter.id });
+                        document.getElementById('new-chapter-title')?.focus();
+                      }}
+                    >
+                      Chèn trước
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={structurePending}
+                      aria-label={`Chèn chương sau ${chapter.title}`}
+                      onClick={() => {
+                        setChapterAnchor({ after_id: chapter.id });
+                        document.getElementById('new-chapter-title')?.focus();
+                      }}
+                    >
+                      Chèn sau
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={structurePending || index === 0}
+                      aria-label={`Đưa chương ${chapter.title} lên`}
+                      onClick={() => void moveChapter(chapter, 'up')}
+                    >
+                      <ArrowUp size={16} strokeWidth={1.75} aria-hidden="true" />
+                      Lên
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={structurePending || index + 1 === bank.chapters.length}
+                      aria-label={`Đưa chương ${chapter.title} xuống`}
+                      onClick={() => void moveChapter(chapter, 'down')}
+                    >
+                      <ArrowDown size={16} strokeWidth={1.75} aria-hidden="true" />
+                      Xuống
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      disabled={structurePending}
+                      aria-label={`Xóa chương ${chapter.title}`}
+                      onClick={() => void prepareChapterDelete(chapter)}
+                    >
+                      <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                      Xóa chương
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {deletingChapter && (
+            <div className="preview-box stack" role="group" aria-label="Xác nhận xóa chương">
+              <strong>
+                Chương “{deletingChapter.chapter.title}” có {deletingChapter.count} câu hỏi.
+              </strong>
+              {deletingChapter.count > 0 ? (
+                <>
+                  <label className="row">
+                    <input
+                      type="radio"
+                      name="chapter-delete"
+                      checked={chapterDeleteAction === 'move_questions'}
+                      disabled={bank.chapters.length < 2 || structurePending}
+                      onChange={() => setChapterDeleteAction('move_questions')}
+                    />
+                    Chuyển câu sang chương khác rồi xóa chương
+                  </label>
+                  {bank.chapters.length < 2 && (
+                    <p style={{ margin: 0 }}>Không có chương khác để chuyển câu.</p>
+                  )}
+                  {chapterDeleteAction === 'move_questions' && (
+                    <div className="field">
+                      <label htmlFor="chapter-delete-target">Chương nhận câu hỏi</label>
+                      <Select
+                        id="chapter-delete-target"
+                        className="select"
+                        value={chapterDeleteTarget}
+                        onChange={(value) => setChapterDeleteTarget(value)}
+                        options={[
+                          { value: '', label: 'Chọn chương' },
+                          ...bank.chapters
+                            .filter((c) => c.id !== deletingChapter.chapter.id)
+                            .map((c) => ({
+                              value: c.id,
+                              label: c.title,
+                            })),
+                        ]}
+                      />
+                    </div>
+                  )}
+                  <label className="row">
+                    <input
+                      type="radio"
+                      name="chapter-delete"
+                      checked={chapterDeleteAction === 'delete_questions'}
+                      disabled={structurePending}
+                      onChange={() => setChapterDeleteAction('delete_questions')}
+                    />
+                    Xóa chương và toàn bộ câu trong chương
+                  </label>
+                </>
+              ) : (
+                <p style={{ margin: 0 }}>Xóa chương trống này?</p>
+              )}
+              <p className="muted" style={{ margin: 0 }}>
+                Ảnh, tài liệu nguồn và các lượt làm đã tạo được giữ lại. Đề nháp dùng chương này cần kiểm tra lại trước khi công bố.
+              </p>
+              <div className="actions structure-actions">
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={
+                    structurePending ||
+                    !chapterDeleteAction ||
+                    (chapterDeleteAction === 'move_questions' && !chapterDeleteTarget)
+                  }
+                  onClick={() => void deleteChapter()}
+                >
+                  Xác nhận xóa chương
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={structurePending}
+                  onClick={() => setDeletingChapter(null)}
+                >
+                  Hủy xóa chương
+                </button>
+              </div>
+            </div>
+          )}
+
+          {editingChapter && !deletingChapter && (
+            <form className="preview-box stack-sm" onSubmit={handleSaveChapter}>
+              <strong>Sửa chương</strong>
+              <div className="field">
+                <label htmlFor="edit-chapter-title">Tên chương</label>
+                <input
+                  id="edit-chapter-title"
+                  className="input"
+                  value={editingChapter.title}
+                  onChange={(e) =>
+                    setEditingChapter({ ...editingChapter, title: e.target.value })
+                  }
+                />
+              </div>
+              <div className="actions">
+                <button type="submit" className="btn btn-sm btn-primary">
+                  Lưu chương
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setEditingChapter(null)}
+                >
+                  Hủy
+                </button>
+              </div>
+            </form>
+          )}
+        </Modal>
+      )}
+
+      {/* Delete Question Modal */}
+      {deletingQuestion && (
+        <Modal
+          title="Xóa câu hỏi"
+          onClose={() => {
+            if (!structurePending) setDeletingQuestion(null);
+          }}
+        >
+          <div className="stack">
+            <p style={{ margin: 0 }}>
+              Xóa {deletingQuestionNumber != null ? `Câu ${deletingQuestionNumber}` : 'câu hỏi'}:{' '}
+              {runsToPlainText(deletingQuestion.stem).slice(0, 120) || 'Câu hỏi bằng hình ảnh'}?
+            </p>
+            <p className="muted" style={{ margin: 0 }}>
+              Ảnh, tài liệu nguồn và các lượt làm đã tạo được giữ lại.
+            </p>
+            {structureError && <OperationError message={structureError} />}
+            {structurePending && <p role="status">Đang xóa câu…</p>}
+            <div className="actions structure-actions">
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={structurePending}
+                onClick={() => void deleteQuestion()}
+              >
+                Xác nhận xóa câu
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={structurePending}
+                onClick={() => setDeletingQuestion(null)}
+              >
+                Hủy
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Restructure Modal */}
+      {restructureOpen && bank && (
+        <Modal title="Gộp / tách câu hỏi" onClose={() => setRestructureOpen(false)}>
+          {restructureError && <OperationError message={restructureError} />}
+          <form className="stack" onSubmit={handleSubmitRestructure}>
+            <div className="stack-sm">
+              <strong>Chọn câu hỏi cần gộp hoặc tách:</strong>
+              {questions.map((q, idx) => (
+                <label key={q.id} className="row">
+                  <input
+                    type="checkbox"
+                    checked={restructureTargetIds.includes(q.id)}
+                    onChange={(e) => {
+                      setRestructureTargetIds((prev) =>
+                        e.target.checked ? [...prev, q.id] : prev.filter((id) => id !== q.id),
+                      );
+                    }}
+                  />
+                  <span>
+                    Câu {q.bank_position ?? offset + idx + 1}: {runsToPlainText(q.stem).slice(0, 80)}
+                  </span>
+                </label>
+              ))}
+            </div>
+
+            <div className="stack-sm">
+              <div className="row-between">
+                <strong>Các câu hỏi thay thế ({replacements.length})</strong>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    setReplacements((prev) => [
+                      ...prev,
+                      {
+                        id: createRequestId(),
+                        chapterId: bank.chapters[0]?.id ?? '',
+                        stem: '',
+                        choicesText: 'Lựa chọn 1\nLựa chọn 2',
+                      },
+                    ])
+                  }
+                >
+                  Thêm câu tách mới
+                </button>
+              </div>
+
+              {replacements.map((row, idx) => (
+                <div key={row.id} className="preview-box stack-sm">
+                  <div className="row-between">
+                    <strong>Câu thay thế #{idx + 1}</strong>
+                    {replacements.length > 1 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        onClick={() =>
+                          setReplacements((prev) => prev.filter((item) => item.id !== row.id))
+                        }
+                      >
+                        Bỏ câu này
+                      </button>
+                    )}
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`restructure-stem-${row.id}`}>Đề bài</label>
+                    <textarea
+                      id={`restructure-stem-${row.id}`}
+                      className="textarea"
+                      value={row.stem}
+                      onChange={(e) =>
+                        setReplacements((prev) =>
+                          prev.map((item) =>
+                            item.id === row.id ? { ...item, stem: e.target.value } : item,
+                          ),
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`restructure-choices-${row.id}`}>
+                      Các lựa chọn (mỗi dòng một lựa chọn)
+                    </label>
+                    <textarea
+                      id={`restructure-choices-${row.id}`}
+                      className="textarea"
+                      value={row.choicesText}
+                      onChange={(e) =>
+                        setReplacements((prev) =>
+                          prev.map((item) =>
+                            item.id === row.id ? { ...item, choicesText: e.target.value } : item,
+                          ),
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="actions">
+              <button type="submit" className="btn btn-primary">
+                Xác nhận gộp / tách
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setRestructureOpen(false)}
+              >
+                Hủy
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}
