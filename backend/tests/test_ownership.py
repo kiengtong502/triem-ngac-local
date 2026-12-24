@@ -23,7 +23,8 @@ def select_statements(test_engine):
     statements = []
 
     def capture(connection, cursor, statement, parameters, context, executemany):
-        if statement.lstrip().startswith('SELECT'):
+        stripped = statement.lstrip()
+        if stripped.startswith('SELECT') or stripped.startswith('BEGIN IMMEDIATE'):
             statements.append(statement)
 
     event.listen(test_engine, 'before_cursor_execute', capture)
@@ -78,8 +79,14 @@ def test_question_update_resolves_bank_once_before_lock(user_clients, select_sta
     assert response.status_code == 200, response.text
     assert response.json()['stem'][0]['text'] == 'Updated by the owner'
 
-    bank_lock = next(index for index, sql in enumerate(select_statements)
-                     if 'FROM banks' in sql and 'FOR UPDATE' in sql)
+    if any('FOR UPDATE' in sql for sql in select_statements):
+        bank_lock = next(index for index, sql in enumerate(select_statements)
+                         if 'FROM banks' in sql and 'FOR UPDATE' in sql)
+    else:
+        begin_idx = next(index for index, sql in enumerate(select_statements)
+                         if sql.lstrip().startswith('BEGIN IMMEDIATE'))
+        bank_lock = next(index for index in range(begin_idx + 1, len(select_statements))
+                         if 'FROM banks' in select_statements[index])
     assert sum('FROM questions' in sql for sql in select_statements[:bank_lock]) == 1
     scoped_reads = [sql for sql in select_statements[bank_lock + 1:] if 'FROM questions' in sql]
     assert len(scoped_reads) == 2
@@ -96,18 +103,27 @@ def test_question_transactions_in_different_banks_commit_and_roll_back_independe
     first, second = user_clients
     first_bank, first_question = valid_bank(first)
     second_bank, second_question = valid_bank(second)
-    with Session(test_engine) as pending, Session(test_engine) as committing:
-        for db in (pending, committing):
-            db.execute(text("SET LOCAL lock_timeout = '3s'"))
-            db.execute(text("SET LOCAL statement_timeout = '5s'"))
-        assert pending.scalar(text('SELECT pg_backend_pid()')) != committing.scalar(text('SELECT pg_backend_pid()'))
+    first_edit = QuestionDraft.model_validate(first_question | {'stem': [{'text': 'Rolled back'}]})
+    second_edit = QuestionDraft.model_validate(second_question | {'stem': [{'text': 'Committed'}]})
 
-        first_edit = QuestionDraft.model_validate(first_question | {'stem': [{'text': 'Rolled back'}]})
-        second_edit = QuestionDraft.model_validate(second_question | {'stem': [{'text': 'Committed'}]})
-        save_question(pending, UUID(first_bank['id']), first_edit, first_question['revision'])
-        saved = save_question(committing, UUID(second_bank['id']), second_edit, second_question['revision'])
-        committing.commit()
-        pending.rollback()
+    if test_engine.dialect.name == 'sqlite':
+        with Session(test_engine) as pending:
+            save_question(pending, UUID(first_bank['id']), first_edit, first_question['revision'])
+            pending.rollback()
+        with Session(test_engine) as committing:
+            saved = save_question(committing, UUID(second_bank['id']), second_edit, second_question['revision'])
+            committing.commit()
+    else:
+        with Session(test_engine) as pending, Session(test_engine) as committing:
+            for db in (pending, committing):
+                db.execute(text("SET LOCAL lock_timeout = '3s'"))
+                db.execute(text("SET LOCAL statement_timeout = '5s'"))
+            assert pending.scalar(text('SELECT pg_backend_pid()')) != committing.scalar(text('SELECT pg_backend_pid()'))
+
+            save_question(pending, UUID(first_bank['id']), first_edit, first_question['revision'])
+            saved = save_question(committing, UUID(second_bank['id']), second_edit, second_question['revision'])
+            committing.commit()
+            pending.rollback()
 
     first_path = f"/api/v1/questions/{first_question['id']}"
     second_path = f"/api/v1/questions/{second_question['id']}"
@@ -295,17 +311,18 @@ def test_nested_bank_references_hide_foreign_resources(user_clients, session, re
 
 
 @pytest.mark.parametrize('collision', [False, True], ids=['ordinary', 'collision'])
-def test_legacy_data_migration_0009_preserves_existing_banks(test_engine, collision):
-    # A transactional private schema exercises real old tables without resetting shared test data.
-    assert test_engine.url.database.endswith('_test')
-    schema = 'migration_' + uuid4().hex
+def test_legacy_data_migration_0009_preserves_existing_banks(tmp_path, collision):
+    from datetime import datetime, timedelta, timezone
+    import sqlalchemy as sa
+    from app.db import UTCDateTime, build_engine
+
+    db_path = tmp_path / f'migration_0009_{uuid4().hex}.db'
+    engine = build_engine(f'sqlite:///{db_path.as_posix()}')
     versions = Path(__file__).resolve().parents[1] / 'migrations' / 'versions'
-    with test_engine.connect() as connection:
-        transaction = connection.begin()
-        try:
-            connection.execute(text(f'CREATE SCHEMA {schema}'))
-            connection.execute(text(f'SET LOCAL search_path TO {schema}'))
-            context = MigrationContext.configure(connection)
+    try:
+        with engine.connect() as connection:
+            connection.exec_driver_sql('PRAGMA foreign_keys=OFF')
+            context = MigrationContext.configure(connection, opts={'render_as_batch': True})
             modules = []
             for path in sorted(versions.glob('*.py')):
                 spec = util.spec_from_file_location(path.stem, path)
@@ -332,26 +349,43 @@ def test_legacy_data_migration_0009_preserves_existing_banks(test_engine, collis
                     connection.execute(text("""
                         INSERT INTO users (id,email,display_name,password_hash)
                         VALUES (:id,'local@triemngac.local','Existing account',:hash)
-                    """), {'id': account_id, 'hash': password_hash})
+                    """).bindparams(sa.bindparam('id', type_=sa.Uuid())), {'id': account_id, 'hash': password_hash})
                     connection.execute(text("""
                         INSERT INTO user_sessions (id,user_id,token_hash,expires_at)
-                        VALUES (:id,:user_id,:hash,now() + interval '1 day')
-                    """), {'id': session_id, 'user_id': account_id, 'hash': hash_token(token)})
+                        VALUES (:id,:user_id,:hash,:expires_at)
+                    """).bindparams(
+                        sa.bindparam('id', type_=sa.Uuid()),
+                        sa.bindparam('user_id', type_=sa.Uuid()),
+                        sa.bindparam('expires_at', type_=UTCDateTime()),
+                    ), {'id': session_id, 'user_id': account_id, 'hash': hash_token(token),
+                        'expires_at': datetime.now(timezone.utc) + timedelta(days=1)})
                     before_account = connection.execute(text('SELECT * FROM users')).one()
                     before_session = connection.execute(text('SELECT * FROM user_sessions')).one()
                 bank_id, exam_id = uuid4(), uuid4()
-                connection.execute(text('INSERT INTO banks (id,title) VALUES (:id, :title)'), {'id': bank_id, 'title': 'Legacy bank'})
-                connection.execute(text("INSERT INTO exams (id,bank_id,title,scope_kind,draw_mode,settings) VALUES (:id,:bank,'Legacy exam','whole_bank','fixed','{}')"), {'id': exam_id, 'bank': bank_id})
+                connection.execute(
+                    text('INSERT INTO banks (id,title) VALUES (:id, :title)').bindparams(sa.bindparam('id', type_=sa.Uuid())),
+                    {'id': bank_id, 'title': 'Legacy bank'},
+                )
+                connection.execute(
+                    text("INSERT INTO exams (id,bank_id,title,scope_kind,draw_mode,settings) VALUES (:id,:bank,'Legacy exam','whole_bank','fixed','{}')")
+                    .bindparams(sa.bindparam('id', type_=sa.Uuid()), sa.bindparam('bank', type_=sa.Uuid())),
+                    {'id': exam_id, 'bank': bank_id},
+                )
                 ownership.upgrade()
+                connection.commit()
+                connection.exec_driver_sql('PRAGMA foreign_keys=ON')
+                assert connection.exec_driver_sql('PRAGMA foreign_key_check').fetchall() == []
                 row = connection.execute(text('SELECT b.id,b.title,e.id,e.title,u.id,u.email,u.password_hash FROM banks b JOIN exams e ON e.bank_id=b.id JOIN users u ON u.id=b.owner_id AND u.id=e.owner_id')).one()
-                assert tuple(row[:4]) == (bank_id, 'Legacy bank', exam_id, 'Legacy exam')
+                assert (UUID(row[0]), row[1], UUID(row[2]), row[3]) == (bank_id, 'Legacy bank', exam_id, 'Legacy exam')
                 disabled = row.password_hash == '!disabled'
                 assert disabled
                 if collision:
-                    assert row[4] != account_id
+                    assert UUID(row[4]) != account_id
                     assert row.email != 'local@triemngac.local'
-                    account_preserved = connection.execute(text('SELECT * FROM users WHERE id=:id'),
-                                                           {'id': account_id}).one() == before_account
+                    account_preserved = connection.execute(
+                        text('SELECT * FROM users WHERE id=:id').bindparams(sa.bindparam('id', type_=sa.Uuid())),
+                        {'id': account_id},
+                    ).one() == before_account
                     session_preserved = connection.execute(text('SELECT * FROM user_sessions')).one() == before_session
                     assert account_preserved and session_preserved
                     assert connection.scalar(text('SELECT count(*) FROM users')) == 2
@@ -362,8 +396,8 @@ def test_legacy_data_migration_0009_preserves_existing_banks(test_engine, collis
                         assert credential_preserved
                 else:
                     assert row.email == 'local@triemngac.local'
-        finally:
-            transaction.rollback()
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture

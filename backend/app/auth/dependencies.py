@@ -9,10 +9,12 @@ from app.db import get_session
 from app.library.service import fail
 from .models import User
 from .security import SESSION_COOKIE, TAKER_COOKIE, sign_taker_cookie, verify_taker_cookie
-from .service import get_user_by_session_token
+from .service import get_or_create_local_user, get_user_by_session_token
 
 
 def get_optional_user(request: Request, session: Annotated[Session, Depends(get_session)]) -> User | None:
+    if get_settings().auth_mode == 'local':
+        return get_or_create_local_user(session)
     return get_user_by_session_token(session, request.cookies.get(SESSION_COOKIE))
 
 

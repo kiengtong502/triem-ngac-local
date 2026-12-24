@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { components } from '../api/types';
 import AttemptResult from '../features/attempts/AttemptResult';
 import AttemptRunner from '../features/attempts/AttemptRunner';
+import { AuthProvider } from '../features/auth/AuthContext';
 import { isCompactChoiceGrid } from '../features/attempts/choiceLayout';
 
 type AttemptSessionView = components['schemas']['AttemptSessionView'];
@@ -851,4 +852,93 @@ test('AttemptRunner and AttemptResult apply .choice-list-grid and .choice-key fo
   expect(resultQ2.querySelector('ul')).toHaveClass('clean-choices', 'stack-sm');
   expect(resultQ2.querySelector('ul')).not.toHaveClass('choice-list-grid');
   expect(resultQ1.querySelectorAll('.choice-key')).toHaveLength(2);
+});
+
+test('AttemptRunner and AttemptResult hide Đăng nhập in local authMode and render inline explanation math & sliding tab pill', async () => {
+  const session = makeSession({ expires_at: null });
+  const expAssetId = 'aaaaaaaa-1111-2222-3333-444444444444';
+  const resultWithMathExp: AttemptResultView = {
+    ...makeResult(true),
+    items: [
+      {
+        ...makeResult(true).items[0],
+        explanation: [{ text: `Biến đổi [[img:${expAssetId}]] = 4.`, bold: false, underline: false }],
+      },
+    ],
+  };
+
+  let ownerAttemptsStatus = 403;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string) => {
+      if (path === '/api/v1/auth/me') {
+        return new Response(
+          JSON.stringify({ id: 'local-u', email: 'local@triemngac.local', display_name: 'Cục bộ' }),
+        );
+      }
+      if (path === `/api/v1/attempts/${ATTEMPT_ID}`) {
+        return new Response(JSON.stringify(session));
+      }
+      if (path === `/api/v1/attempts/${ATTEMPT_ID}/result` || path === `/api/v1/attempts/${ATTEMPT_ID}/creator-result`) {
+        return new Response(JSON.stringify(resultWithMathExp));
+      }
+      if (path === `/api/v1/exams/${EXAM_ID}/attempts`) {
+        if (ownerAttemptsStatus !== 200) return new Response('{}', { status: ownerAttemptsStatus });
+        const metadata: components['schemas']['AttemptSummary'] = {
+          id: ATTEMPT_ID, exam_id: EXAM_ID, exam_version_id: VERSION_ID, state: 'submitted',
+          is_creator_attempt: true, started_at: '2026-12-07T10:00:00Z', expires_at: null,
+          submitted_at: '2026-12-07T10:02:00Z', total_questions: 1, show_score: true, score: 10, correct_count: 1,
+        };
+        return new Response(JSON.stringify([metadata]));
+      }
+      return new Response('{}', { status: 404 });
+    }),
+  );
+
+  const runnerView = render(
+    <AuthProvider>
+      <MemoryRouter initialEntries={[`/attempts/${ATTEMPT_ID}`]}>
+        <Routes>
+          <Route path="/attempts/:attemptId" element={<AttemptRunner />} />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>,
+  );
+
+  expect(await screen.findByRole('link', { name: 'Kho câu hỏi' })).toHaveAttribute('href', '/banks');
+  expect(screen.queryByRole('link', { name: 'Đăng nhập' })).not.toBeInTheDocument();
+  runnerView.unmount();
+
+  const nonOwnerResultView = render(
+    <AuthProvider>
+      <MemoryRouter initialEntries={[`/attempts/${ATTEMPT_ID}/result`]}>
+        <Routes>
+          <Route path="/attempts/:attemptId/result" element={<AttemptResult />} />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>,
+  );
+
+  expect(await screen.findByRole('link', { name: 'Kho câu hỏi' })).toHaveAttribute('href', '/banks');
+  expect(screen.queryByRole('link', { name: 'Đăng nhập' })).not.toBeInTheDocument();
+  const expImg = screen.getByAltText('Công thức toán học');
+  expect(expImg).toHaveAttribute('src', `/api/v1/attempts/${ATTEMPT_ID}/items/${ITEM_1}/images/${expAssetId}`);
+  nonOwnerResultView.unmount();
+
+  ownerAttemptsStatus = 200;
+  render(
+    <AuthProvider>
+      <MemoryRouter initialEntries={[`/attempts/${ATTEMPT_ID}/result`]}>
+        <Routes>
+          <Route path="/attempts/:attemptId/result" element={<AttemptResult />} />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>,
+  );
+
+  const takerTab = await screen.findByRole('tab', { name: 'Góc nhìn người làm' });
+  const creatorTab = screen.getByRole('tab', { name: 'Góc nhìn người tạo đề' });
+  expect(takerTab.querySelector('.seg-indicator-pill')).toBeInTheDocument();
+  fireEvent.click(creatorTab);
+  await waitFor(() => expect(creatorTab.querySelector('.seg-indicator-pill')).toBeInTheDocument());
 });

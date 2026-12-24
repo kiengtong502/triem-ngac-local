@@ -14,7 +14,7 @@ from app.library.service import require_owned_resource, lock_bank, check_revisio
 AUTO_ATTACH_REASONS = frozenset({
     'inline_stem', 'choice_anchor', 'table_cell',
     'shared_context', 'page_continuation',
-    'math_expression_stem', 'math_expression_choice',
+    'math_expression_stem', 'math_expression_choice', 'math_expression_explanation',
 })
 
 
@@ -33,6 +33,24 @@ def _auto_attach_confident(session, bank, document, occurrence, asset, suggestio
             or asset is None or asset.bank_id != bank.id or occurrence.error_code
             or not suggestion or suggestion.get('reason') not in AUTO_ATTACH_REASONS or not suggestion.get('targets')):
         return 'blocked' if occurrence.error_code else 'pending', []
+    reason = suggestion.get('reason')
+    if reason == 'math_expression_explanation':
+        if len(suggestion['targets']) != 1:
+            return 'pending', []
+        target = suggestion['targets'][0]
+        if target.get('choice_id') is not None:
+            return 'pending', []
+        q = session.get(Question, UUID(str(target['question_id'])), populate_existing=True)
+        if not q or q.bank_id != bank.id:
+            return 'pending', []
+        exp_text = ''.join(r.get('text', '') for r in (q.explanation or []) if isinstance(r, dict)).strip()
+        if not exp_text:
+            return 'pending', []
+        # Explanation math attaches strictly via inline [[img:<asset_id>]] in q.explanation;
+        # never append to q.stem_images or choice.images.
+        q.revision += 1
+        bank.revision += 1
+        return 'applied', [{'question_id': str(q.id), 'choice_id': None, 'field': 'explanation'}]
     destinations, questions, applied_targets = [], {}, []
     for target in suggestion['targets']:
         q = session.get(Question, UUID(str(target['question_id'])), populate_existing=True)
@@ -83,11 +101,11 @@ def _clean_and_resolve_math_issues(session, job, document, newly_applied_math, p
         return set()
 
     if newly_applied_math:
-        regions_by_target: dict[tuple[UUID, UUID | None], list[tuple[int, tuple[float, float, float, float], str]]] = {}
+        regions_by_target: dict[tuple[UUID, UUID | None, str], list[tuple[int, tuple[float, float, float, float], str]]] = {}
         affected_q_ids: set[UUID] = set()
         pages_needed: set[int] = set()
-        for q_id, c_id, page_num, bbox, asset_id in newly_applied_math:
-            regions_by_target.setdefault((q_id, c_id), []).append((page_num, bbox, asset_id))
+        for q_id, c_id, target_field, page_num, bbox, asset_id in newly_applied_math:
+            regions_by_target.setdefault((q_id, c_id, target_field), []).append((page_num, bbox, asset_id))
             affected_q_ids.add(q_id)
             pages_needed.add(page_num)
 
@@ -98,34 +116,52 @@ def _clean_and_resolve_math_issues(session, job, document, newly_applied_math, p
             except Exception:
                 page_data = {}
 
-        if page_data:
-            for (q_id, c_id), math_regions in regions_by_target.items():
-                q = session.get(Question, q_id, populate_existing=True)
-                if not q or q.bank_id != job.bank_id:
+        for (q_id, c_id, target_field), math_regions in regions_by_target.items():
+            q = session.get(Question, q_id, populate_existing=True)
+            if not q or q.bank_id != job.bank_id:
+                continue
+            if target_field == 'explanation':
+                runs = [TextRun.model_validate(r) for r in (q.explanation or [])]
+                cleaned = (
+                    clean_math_runs_from_pdf(runs, page_data, q.source_refs, math_regions)
+                    if page_data
+                    else list(runs)
+                )
+                joined = ''.join(r.text for r in cleaned)
+                for _, _, asset_id in math_regions:
+                    token = f'[[img:{asset_id}]]'
+                    if token not in joined:
+                        if cleaned and not cleaned[-1].text.endswith((' ', '\t', '\n')):
+                            cleaned.append(TextRun(text='\n'))
+                        cleaned.append(TextRun(text=token))
+                        joined += token
+                serialized = [r.model_dump(mode='json') for r in cleaned]
+                if serialized != list(q.explanation or []):
+                    q.explanation = serialized
+                    q.revision += 1
+            elif page_data and c_id is not None:
+                choice = session.get(Choice, c_id, populate_existing=True)
+                if not choice or choice.question_id != q.id:
                     continue
-                if c_id is not None:
-                    choice = session.get(Choice, c_id, populate_existing=True)
-                    if not choice or choice.question_id != q.id:
-                        continue
-                    runs = [TextRun.model_validate(r) for r in (choice.content or [])]
-                    label = chr(ord('A') + choice.order) if 0 <= choice.order < 26 else None
-                    cleaned = clean_math_runs_from_pdf(
-                        runs, page_data, choice.source_refs, math_regions, choice_label=label,
-                    )
-                    serialized = [r.model_dump(mode='json') for r in cleaned]
-                    if serialized != list(choice.content or []):
-                        choice.content = serialized
-                        choice.revision += 1
-                        q.revision += 1
-                else:
-                    runs = [TextRun.model_validate(r) for r in (q.stem or [])]
-                    cleaned = clean_math_runs_from_pdf(
-                        runs, page_data, q.source_refs, math_regions,
-                    )
-                    serialized = [r.model_dump(mode='json') for r in cleaned]
-                    if serialized != list(q.stem or []):
-                        q.stem = serialized
-                        q.revision += 1
+                runs = [TextRun.model_validate(r) for r in (choice.content or [])]
+                label = chr(ord('A') + choice.order) if 0 <= choice.order < 26 else None
+                cleaned = clean_math_runs_from_pdf(
+                    runs, page_data, choice.source_refs, math_regions, choice_label=label,
+                )
+                serialized = [r.model_dump(mode='json') for r in cleaned]
+                if serialized != list(choice.content or []):
+                    choice.content = serialized
+                    choice.revision += 1
+                    q.revision += 1
+            elif page_data:
+                runs = [TextRun.model_validate(r) for r in (q.stem or [])]
+                cleaned = clean_math_runs_from_pdf(
+                    runs, page_data, q.source_refs, math_regions,
+                )
+                serialized = [r.model_dump(mode='json') for r in cleaned]
+                if serialized != list(q.stem or []):
+                    q.stem = serialized
+                    q.revision += 1
 
         removed_issues = 0
         for q_id in affected_q_ids:
@@ -169,7 +205,7 @@ def persist_candidates(session, job, document, extraction, suggestions, *, final
     from app.imports.storage import resolve_stored_path
     from app.imports.images.pdf import math_region_key
     suggestions = {s.source_key: asdict(s) for s in suggestions}
-    newly_applied_math: list[tuple[UUID, UUID | None, int, tuple[float, float, float, float], str]] = []
+    newly_applied_math: list[tuple[UUID, UUID | None, str, int, tuple[float, float, float, float], str]] = []
     for source_order, occurrence in enumerate(extraction.occurrences):
         identifier = uuid5(document.id, f'{extraction.extractor_version}:{occurrence.locator.source_key}')
         bank = lock_bank(session, job.bank_id)
@@ -218,9 +254,11 @@ def persist_candidates(session, job, document, extraction, suggestions, *, final
                 and occurrence.locator.page is not None and occurrence.locator.bbox is not None
                 and asset is not None and len(applied_targets) == 1):
             t = applied_targets[0]
+            target_field = t.get('field') or ('choice' if t['choice_id'] else 'stem')
             newly_applied_math.append((
                 UUID(t['question_id']),
                 UUID(t['choice_id']) if t['choice_id'] else None,
+                target_field,
                 int(occurrence.locator.page),
                 tuple(float(v) for v in occurrence.locator.bbox),
                 str(asset.id),

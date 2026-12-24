@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.db import acquire_write_lock
 from app.exams.models import Exam, ExamVersion
 from app.exams.service import _lock_exam
 from app.library.service import fail, require
@@ -37,6 +38,7 @@ class FinalizedConflict(HTTPException):
 
 
 def _lock_attempt(session: Session, attempt_id: UUID) -> Attempt:
+    acquire_write_lock(session)
     attempt = session.scalar(select(Attempt).where(Attempt.id == attempt_id).with_for_update()
                              .execution_options(populate_existing=True))
     if attempt is None:

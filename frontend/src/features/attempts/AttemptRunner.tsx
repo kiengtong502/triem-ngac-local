@@ -6,7 +6,8 @@ import type { components } from '../../api/types';
 import { FocusShell } from '../../components/AppShell';
 import Modal from '../../components/Modal';
 import QuestionImages, { attemptImageUrl } from '../../components/QuestionImages';
-import { filterNonInlineImages } from '../library/inlineImages';
+import { useOptionalAuth } from '../auth/AuthContext';
+import { buildInlineImagesFromRuns, filterNonInlineImages } from '../library/inlineImages';
 import { TextRuns } from '../library/TextRuns';
 import { isCompactChoiceGrid } from './choiceLayout';
 import { returnDestination } from './returnDestination';
@@ -59,7 +60,12 @@ function AttemptRunnerSession() {
   const { attemptId = '' } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const auth = useOptionalAuth();
+  const isLocalMode = auth?.authMode === 'local';
   const returnTo = returnDestination(location.state);
+  const backTo = returnTo ?? (isLocalMode ? '/banks' : '/login');
+  const backLabel = returnTo ? 'Quay lại' : isLocalMode ? 'Kho câu hỏi' : 'Đăng nhập';
+  const showBackLink = Boolean(returnTo) || isLocalMode || !auth?.loading;
   const [initialSession] = useState<AttemptSessionView | null>(() =>
     extractInitialSession(location.state, attemptId),
   );
@@ -366,11 +372,13 @@ function AttemptRunnerSession() {
               <span>{error}</span>
             </div>
           )}
-          <div className="actions">
-            <Link to={returnTo ?? '/login'} className="btn focus-back">
-              {returnTo ? 'Quay lại' : 'Đăng nhập'}
-            </Link>
-          </div>
+          {showBackLink && (
+            <div className="actions">
+              <Link to={backTo} className="btn focus-back">
+                {backLabel}
+              </Link>
+            </div>
+          )}
         </div>
       </FocusShell>
     );
@@ -489,9 +497,11 @@ function AttemptRunnerSession() {
               <LayoutGrid size={16} strokeWidth={1.75} aria-hidden="true" />
               Danh sách câu
             </button>
-            <Link className="btn focus-back" to={returnTo ?? '/login'}>
-              {returnTo ? 'Quay lại' : 'Đăng nhập'}
-            </Link>
+            {showBackLink && (
+              <Link className="btn focus-back" to={backTo}>
+                {backLabel}
+              </Link>
+            )}
             <button
               type="button"
               className="btn btn-primary"
@@ -649,7 +659,11 @@ function AttemptRunnerSession() {
                     <div className="attempt-explanation stack-sm">
                       <strong>Giải thích</strong>
                       <div>
-                        <TextRuns runs={item.explanation} />
+                        <TextRuns
+                          runs={item.explanation}
+                          images={buildInlineImagesFromRuns(item.explanation)}
+                          imageUrl={attemptImageUrl(session.id, item.id)}
+                        />
                       </div>
                     </div>
                   )}

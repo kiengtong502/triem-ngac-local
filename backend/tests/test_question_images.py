@@ -276,3 +276,45 @@ def test_delete_bank_rejects_source_path_pointing_to_other_bank_image(client, se
     session.rollback()
     assert resolve_stored_path(foreign.storage_relpath).is_file()
     assert client.get(f"/api/v1/banks/{bank['id']}").status_code == 200
+
+
+def test_explanation_inline_image_upload_saves_scale_without_touching_stem_or_choices(client, image_dir):
+    from test_exams import create, publish
+    from test_attempts import start
+    bank = setup_bank(client)
+    q = draft(bank['chapters'][0]['id'])
+    q['correct_choice_id'] = q['choices'][0]['id']
+    saved = add_question(client, bank, q)
+    exp_asset = upload(client, bank)
+
+    updated_draft = saved | {
+        'explanation': [
+            {'text': f"Ta có [[img:{exp_asset['id']}|140]] nên chọn A.", 'bold': False, 'underline': False}
+        ],
+    }
+    put = client.put(
+        f"/api/v1/questions/{saved['id']}",
+        json={'revision': saved['revision'], 'question': updated_draft},
+    )
+    assert put.status_code == 200, put.text
+    reloaded = client.get(f"/api/v1/questions/{saved['id']}").json()
+    assert reloaded['stem_images'] == []
+    assert all(c['images'] == [] for c in reloaded['choices'])
+    assert reloaded['explanation'][0]['text'] == f"Ta có [[img:{exp_asset['id']}|140]] nên chọn A."
+    assert client.get(f"/api/v1/images/{exp_asset['id']}").status_code == 200
+
+    bank = client.get(f"/api/v1/banks/{bank['id']}").json()
+    exam = publish(
+        client,
+        create(client, bank, settings={'mode': 'exam', 'show_score': True, 'show_answers': True, 'show_explanations': True}),
+    ).json()
+    attempt = start(client, exam)
+    item = attempt['items'][0]
+    assert client.put(
+        f"/api/v1/attempts/{attempt['id']}/answers/{item['id']}",
+        json={'selected_choice_id': saved['correct_choice_id']},
+    ).status_code == 200
+    assert client.post(f"/api/v1/attempts/{attempt['id']}/submit").status_code == 200
+    assert client.get(
+        f"/api/v1/attempts/{attempt['id']}/items/{item['id']}/images/{exp_asset['id']}"
+    ).status_code == 200

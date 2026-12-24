@@ -94,7 +94,7 @@ def test_spa_routes_static_assets_and_api_404(session, tmp_path, monkeypatch):
 
 
 def test_allowed_origins_parses_comma_separated_and_defaults(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/triem_ngac_test")
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///data/triem_ngac_test.db")
     monkeypatch.setenv("SESSION_SECRET", "a" * 40)
     monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
     defaults = Settings(_env_file=None)

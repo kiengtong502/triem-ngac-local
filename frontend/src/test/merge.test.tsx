@@ -279,7 +279,17 @@ describe('UndoReview', () => {
 
     render(<UndoReview bankRevision={6} initialOperationId={OP_ID} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Xem trước hoàn tác' }));
+    const previewBtn = screen.getByRole('button', { name: 'Xem trước hoàn tác' });
+    expect(previewBtn).toHaveClass('undo-lookup-submit');
+    expect(previewBtn.closest('form')).toHaveClass('undo-lookup-row');
+
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const css = readFileSync(resolve(__dirname, '../styles.css'), 'utf-8');
+    const submitRule = css.match(/\.undo-lookup-submit\s*\{([^}]+)\}/);
+    expect(submitRule?.[1]).toContain('height: 44px;');
+
+    fireEvent.click(previewBtn);
 
     expect(await screen.findByText('choice-old')).toBeInTheDocument();
     expect(screen.getByText('choice-merged')).toBeInTheDocument();

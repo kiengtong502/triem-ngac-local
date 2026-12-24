@@ -1,6 +1,6 @@
 import { Check, Clock, Crop, Link2, Plus, RefreshCw, Upload, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import BrandMark from '../../components/BrandMark';
 import { TextRuns, type TextRun } from '../library/TextRuns';
@@ -26,14 +26,23 @@ const DEMO_CHOICES: ReadonlyArray<{
   { key: 'D', latex: '1' },
 ];
 
-const FAQS: ReadonlyArray<[question: string, answer: string]> = [
+const FAQS: ReadonlyArray<[question: string, answer: ReactNode]> = [
   [
     'Triếm Ngặc giúp tôi làm gì?',
-    'Ứng dụng chuyển tài liệu thành bộ câu hỏi để bạn rà đáp án, chỉnh ảnh, rồi tạo đề tự ôn hoặc chia sẻ qua link.',
+    'Ứng dụng chuyển file câu hỏi trắc nghiệm (đã có câu và lựa chọn A/B/C/D) thành bộ câu hỏi để bạn rà đáp án, chỉnh ảnh, rồi tạo đề tự ôn. Không tự sinh câu hỏi từ tài liệu lý thuyết.',
   ],
   [
     'Tôi cần chuẩn bị tệp thế nào?',
     'Dùng Word .docx, PDF có lớp chữ, Markdown hoặc TXT; đánh số câu, nhãn A, B, C, D và ghi đáp án rõ ràng. Có thể nhập tệp đáp án riêng để ghép sau. Chưa hỗ trợ PDF scan và tệp .doc cũ.',
+  ],
+  [
+    'Gõ công thức toán LaTeX thế nào?',
+    <>
+      Hỗ trợ LaTeX bằng <code>$...$</code> cùng dòng và <code>$$...$$</code> riêng dòng (ví dụ:{' '}
+      <code>$\frac{'{a}'}{'{b}'}$</code>, <code>$\int_0^1 x^2\,dx$</code>,{' '}
+      <code>$\sum_{'{i=1}'}^n$</code>). Công thức được hiển thị trực tiếp bằng KaTeX trong câu
+      hỏi, đáp án và lời giải.
+    </>,
   ],
   [
     'Ảnh trong tài liệu có bị mất không?',
@@ -45,7 +54,7 @@ const FAQS: ReadonlyArray<[question: string, answer: string]> = [
   ],
   [
     'Người làm bài có luôn xem được điểm không?',
-    'Không. Người tạo đề quyết định có hiện điểm, đáp án và lời giải hay không. Quyền này được hiển thị rõ trước khi vào làm bài.',
+    'Bạn tự chọn có hiện điểm, đáp án và lời giải khi cấu hình mỗi đề.',
   ],
 ];
 
@@ -145,7 +154,7 @@ const CAPABILITIES: ReadonlyArray<CapabilityItem> = [
   },
   {
     num: '04',
-    title: 'Tạo đề, ôn không lặp & chia sẻ',
+    title: 'Tạo đề & ôn không lặp',
     description:
       'Bốc câu không lặp, ôn lại câu sai, hẹn giờ thi thử và chia sẻ qua link có kiểm soát quyền xem điểm.',
     actionLabel: 'Quản lý đề thi',
@@ -180,7 +189,7 @@ function HomeFooter() {
                 <BrandMark />
                 <strong>TRIẾM NGẶC</strong>
               </div>
-              <p>Chuyển tài liệu thành kho câu hỏi sạch và đề thi tự ôn.</p>
+              <p>Chuyển file câu hỏi trắc nghiệm thành kho câu hỏi sạch và đề tự ôn.</p>
             </div>
             <a
               className="home-footer-github"
@@ -248,9 +257,9 @@ export default function HomePage(): React.JSX.Element {
       <section className="home-band home-hero-band" aria-labelledby="home-title">
         <div className="home-inner home-hero">
           <div className="home-hero-copy">
-            <h1 id="home-title">Biến đề thi thành kho câu hỏi sạch.</h1>
+            <h1 id="home-title">Chuyển đề trắc nghiệm thành kho câu hỏi sạch.</h1>
             <p className="home-hero-lead">
-              Nhập PDF, Word, Markdown; tự cắt công thức và tạo đề.
+              Nhập file trắc nghiệm (Word, PDF có chữ, Markdown/TXT); tự tách câu, cắt biểu thức và tạo đề tự ôn.
             </p>
             <div className="home-hero-actions">
               <Link className="btn btn-primary" to="/import">
@@ -501,7 +510,7 @@ export default function HomePage(): React.JSX.Element {
             viewport={{ once: true, amount: 'some' }}
             transition={{ duration: revealDuration, ease: EASE }}
           >
-            <h2 id="guide-title">Chuẩn bị tài liệu để dễ rà hơn</h2>
+            <h2 id="guide-title">Chuẩn bị file trắc nghiệm để dễ rà hơn</h2>
             <p>
               Đánh số câu, dùng nhãn A, B, C, D và ghi rõ đáp án hoặc bảng đáp án ở cuối đề.
             </p>
@@ -556,7 +565,7 @@ export default function HomePage(): React.JSX.Element {
         <div className="home-inner home-faq-grid">
           <div className="home-faq-aside">
             <h2 id="faq-title">Câu hỏi thường gặp</h2>
-            <p>Những điều cần biết trước khi nhập đề đầu tiên.</p>
+            <p>Những điều cần biết trước khi nhập file câu hỏi đầu tiên.</p>
             <Link className="home-link-draw" to="/import">
               Bắt đầu nhập tài liệu
             </Link>

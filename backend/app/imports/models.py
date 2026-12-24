@@ -1,11 +1,10 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, Text, UniqueConstraint, func
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import JSON, Boolean, CheckConstraint, ForeignKey, Integer, Text, UniqueConstraint, false, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db import Base
+from app.db import Base, UTCDateTime, utc_now
 
 
 class SourceDocument(Base):
@@ -24,8 +23,8 @@ class SourceDocument(Base):
     size_bytes: Mapped[int] = mapped_column(Integer)
     storage_relpath: Mapped[str] = mapped_column(Text)
     page_count: Mapped[int | None] = mapped_column(Integer)
-    image_discovery: Mapped[dict] = mapped_column(JSONB, default=lambda: {'state': 'not_processed'}, server_default='{"state":"not_processed"}')
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    image_discovery: Mapped[dict] = mapped_column(JSON, default=lambda: {'state': 'not_processed'}, server_default='{"state":"not_processed"}')
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, server_default=func.now())
 
 
 class ImportImageCandidate(Base):
@@ -41,13 +40,13 @@ class ImportImageCandidate(Base):
     source_order: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
     extractor_version: Mapped[int] = mapped_column(Integer)
     asset_id: Mapped[UUID | None] = mapped_column(ForeignKey('image_assets.id', ondelete='CASCADE'))
-    locator: Mapped[dict] = mapped_column(JSONB)
-    suggestions: Mapped[list] = mapped_column(JSONB, default=list, server_default='[]')
+    locator: Mapped[dict] = mapped_column(JSON)
+    suggestions: Mapped[list] = mapped_column(JSON, default=list, server_default='[]')
     state: Mapped[str] = mapped_column(Text, default='pending', server_default='pending')
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default='1')
     error_code: Mapped[str | None] = mapped_column(Text)
-    applied_targets: Mapped[list] = mapped_column(JSONB, default=list, server_default='[]')
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    applied_targets: Mapped[list] = mapped_column(JSON, default=list, server_default='[]')
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, server_default=func.now())
 
 
 class ImportImageOperation(Base):
@@ -57,7 +56,7 @@ class ImportImageOperation(Base):
     bank_id: Mapped[UUID] = mapped_column(ForeignKey('banks.id', ondelete='CASCADE'), index=True)
     request_id: Mapped[str] = mapped_column(Text)
     payload_fingerprint: Mapped[str] = mapped_column(Text)
-    result: Mapped[dict] = mapped_column(JSONB)
+    result: Mapped[dict] = mapped_column(JSON)
 
 
 class SourceBlock(Base):
@@ -68,10 +67,10 @@ class SourceBlock(Base):
     block_id: Mapped[str] = mapped_column(Text)
     order: Mapped[int] = mapped_column(Integer)
     kind: Mapped[str] = mapped_column(Text)
-    runs: Mapped[list] = mapped_column(JSONB)
-    source: Mapped[dict] = mapped_column(JSONB)
-    cells: Mapped[list | None] = mapped_column(JSONB, nullable=True)
-    unclassified: Mapped[bool] = mapped_column(Boolean, default=False, server_default='false')
+    runs: Mapped[list] = mapped_column(JSON)
+    source: Mapped[dict] = mapped_column(JSON)
+    cells: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    unclassified: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     __table_args__ = (UniqueConstraint('document_id', 'block_id', name='uq_source_block'),)
 
 
@@ -88,9 +87,9 @@ class ImportJob(Base):
     request_id: Mapped[str] = mapped_column(Text, unique=True)
     payload_fingerprint: Mapped[str] = mapped_column(Text)
     # Aliases retain idempotency when another request reuses the same source/job.
-    request_aliases: Mapped[dict] = mapped_column(JSONB, default=dict, server_default='{}')
+    request_aliases: Mapped[dict] = mapped_column(JSON, default=dict, server_default='{}')
     # Written with each completed group; also protects edits/deletions before retry.
-    checkpoint: Mapped[dict] = mapped_column(JSONB, default=dict, server_default='{}')
+    checkpoint: Mapped[dict] = mapped_column(JSON, default=dict, server_default='{}')
     state: Mapped[str] = mapped_column(Text, default='queued', server_default='queued', index=True)
     processed_units: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
     total_units: Mapped[int | None] = mapped_column(Integer)
@@ -98,8 +97,8 @@ class ImportJob(Base):
     issue_count: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
     error_code: Mapped[str | None] = mapped_column(Text)
     error_message: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, server_default=func.now(), onupdate=utc_now)
 
 
 class AnswerEntry(Base):
@@ -111,8 +110,8 @@ class AnswerEntry(Base):
     chapter_hint: Mapped[str | None] = mapped_column(Text)
     source_number: Mapped[str] = mapped_column(Text)
     choice_label: Mapped[str | None] = mapped_column(Text)
-    explanation: Mapped[list] = mapped_column(JSONB)
-    source_refs: Mapped[list] = mapped_column(JSONB)
+    explanation: Mapped[list] = mapped_column(JSON)
+    source_refs: Mapped[list] = mapped_column(JSON)
 
 
 class MergeOperation(Base):
@@ -124,10 +123,10 @@ class MergeOperation(Base):
     scope_chapter_id: Mapped[UUID | None] = mapped_column(ForeignKey('chapters.id', ondelete='SET NULL'))
     state: Mapped[str] = mapped_column(Text)
     preview_bank_revision: Mapped[int] = mapped_column(Integer)
-    preview_rows: Mapped[list] = mapped_column(JSONB)
-    resolutions: Mapped[list | None] = mapped_column(JSONB, nullable=True)
-    changes: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    preview_rows: Mapped[list] = mapped_column(JSON)
+    resolutions: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    changes: Mapped[list | None] = mapped_column(JSON, nullable=True)
     applied_revision: Mapped[int | None] = mapped_column(Integer)
     undone_revision: Mapped[int | None] = mapped_column(Integer)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, server_default=func.now(), onupdate=utc_now)

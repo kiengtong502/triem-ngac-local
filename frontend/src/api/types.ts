@@ -1230,6 +1230,10 @@ export interface components {
             label: string;
             /** Content Preview */
             content_preview: string;
+            /** Content */
+            content?: components["schemas"]["TextRun"][];
+            /** Images */
+            images?: components["schemas"]["QuestionImageRef"][];
             /** Is Correct */
             is_correct: boolean;
             /** Selected Count */
@@ -1987,6 +1991,10 @@ export interface components {
             source_number: string | null;
             /** Stem Preview */
             stem_preview: string;
+            /** Stem */
+            stem?: components["schemas"]["TextRun"][];
+            /** Stem Images */
+            stem_images?: components["schemas"]["QuestionImageRef"][];
             /** Seen Count */
             seen_count: number;
             /** Correct Count */

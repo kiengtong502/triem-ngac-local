@@ -50,7 +50,7 @@ def suggest_image_targets(document, parsed, result, *, pdf_path=None):
                     choices = [c for c in q.choices if any(set(loc.block_ids) & set(r.block_ids) for r in c.source_refs)]
                     if len(choices) == 1:
                         targets, reason = [ImageTarget(q.id, choices[0].id)], 'choice_anchor'
-        if targets and targets[0].choice_id is None and reason != 'math_expression_stem':
+        if targets and targets[0].choice_id is None and reason not in ('math_expression_stem', 'math_expression_explanation'):
             import re
             q = next(q for q in parsed.questions if q.id == targets[0].question_id)
             stem = ''.join(r.text for r in q.stem)
@@ -117,14 +117,14 @@ def _pdf_target(document, parsed, loc):
     return ([matches[0][0]], matches[0][1]) if len(matches) == 1 else ([], 'ambiguous')
 
 
-def _explanation_block_ids(document, parsed) -> set[str]:
-    """Identify source block IDs belonging to explanations or answer keys (never stem/choice)."""
+def _explanation_block_ids_by_question(document, parsed) -> tuple[set[str], dict[object, set[str]]]:
+    """Identify source block IDs belonging to explanations or answer keys, mapped to owning question."""
+    from app.imports.matching import chapter_matches, source_number
     from app.imports.parser import EXPLANATION, INLINE_ANSWER
+
     blocks_by_id = {b.id: b for b in document.blocks}
     exp_bids: set[str] = set()
-    for entry in getattr(parsed, 'answer_entries', ()):
-        for ref in getattr(entry, 'source_refs', ()):
-            exp_bids.update(ref.block_ids)
+    by_question: dict[object, set[str]] = {}
     for q in parsed.questions:
         choice_bids = {bid for c in q.choices for r in c.source_refs for bid in r.block_ids}
         q_bids_ordered = sorted(
@@ -133,6 +133,7 @@ def _explanation_block_ids(document, parsed) -> set[str]:
         )
         last_choice_order = max((blocks_by_id[bid].order for bid in choice_bids if bid in blocks_by_id), default=-1)
         in_explanation = False
+        q_exp: set[str] = set()
         for bid in q_bids_ordered:
             block = blocks_by_id[bid]
             text = ''.join(r.text for r in block.runs)
@@ -140,13 +141,50 @@ def _explanation_block_ids(document, parsed) -> set[str]:
                 in_explanation = True
             if in_explanation and bid not in choice_bids:
                 exp_bids.add(bid)
+                q_exp.add(bid)
             elif last_choice_order >= 0 and block.order > last_choice_order and bid not in choice_bids:
                 exp_bids.add(bid)
+                q_exp.add(bid)
+        if q_exp and ''.join(r.text for r in getattr(q, 'explanation', ())).strip():
+            by_question[q.id] = q_exp
+
+    chapters_by_id = {c.id: c for c in getattr(parsed, 'chapters', ())}
+    questions_by_number: dict[str, list] = {}
+    for q in parsed.questions:
+        num = source_number(q.source_number)
+        if num:
+            questions_by_number.setdefault(num, []).append(q)
+
+    for entry in getattr(parsed, 'answer_entries', ()):
+        entry_bids: set[str] = set()
+        for ref in getattr(entry, 'source_refs', ()):
+            entry_bids.update(ref.block_ids)
+        exp_bids.update(entry_bids)
+        entry_exp_text = ''.join(r.text for r in getattr(entry, 'explanation', ())).strip()
+        if not entry_bids or not entry_exp_text:
+            continue
+        candidates = [
+            q for q in questions_by_number.get(source_number(entry.source_number), [])
+            if not entry.chapter_hint
+            or (q.chapter_id in chapters_by_id and chapter_matches(entry.chapter_hint, chapters_by_id[q.chapter_id].title))
+        ]
+        if len(candidates) == 1:
+            q = candidates[0]
+            q_exp_text = ''.join(r.text for r in getattr(q, 'explanation', ())).strip()
+            if not q_exp_text or q_exp_text == entry_exp_text:
+                by_question.setdefault(q.id, set()).update(entry_bids)
+
+    return exp_bids, by_question
+
+
+def _explanation_block_ids(document, parsed) -> set[str]:
+    """Identify source block IDs belonging to explanations or answer keys (never stem/choice)."""
+    exp_bids, _ = _explanation_block_ids_by_question(document, parsed)
     return exp_bids
 
 
 def _pdf_math_target(document, parsed, loc, page_data):
-    """Match a cropped pdf math_expression strictly to one unique stem or choice."""
+    """Match a cropped pdf math_expression strictly to one unique stem, choice, or explanation."""
     from app.imports.images.pdf import _choice_marker_spans_on_line
     from app.imports.readers.pdf import _boxes_overlap_strict
 
@@ -158,15 +196,8 @@ def _pdf_math_target(document, parsed, loc, page_data):
     size = next((a for a in document.anchors if a.get('kind') == 'pdf_page' and a['page'] == loc.page), None)
     page_width = float(size['width']) if size else 0.0
 
-    exp_bids = _explanation_block_ids(document, parsed)
-    if loc_bids and (loc_bids & exp_bids):
-        return [], 'explanation_math'
+    exp_bids, exp_bids_by_q = _explanation_block_ids_by_question(document, parsed)
     blocks_by_id = {b.id: b for b in document.blocks}
-    exp_boxes = [
-        blocks_by_id[bid].source.bbox
-        for bid in exp_bids
-        if bid in blocks_by_id and blocks_by_id[bid].source.page == loc.page and blocks_by_id[bid].source.bbox
-    ]
 
     # Collect non-explanation stem refs and choice refs per question.
     def _stem_refs_for(q):
@@ -182,10 +213,56 @@ def _pdf_math_target(document, parsed, loc, page_data):
         c_refs = [r for c in q.choices for r in c.source_refs if r.page == loc.page and r.bbox]
         if any(_boxes_overlap_strict((x0, y0, x1, y1), r.bbox) for r in (*q_refs, *c_refs)):
             physically_hit_qs[q.id] = q
+
+    def _resolve_explanation_target(hit_qs):
+        if len(hit_qs) != 1 or physically_hit_qs:
+            return [], 'explanation_math'
+        owner = hit_qs[0]
+        for other in parsed.questions:
+            if other.id == owner.id:
+                continue
+            other_exp_boxes = [
+                blocks_by_id[bid].source.bbox
+                for bid in exp_bids_by_q.get(other.id, set())
+                if bid in blocks_by_id and blocks_by_id[bid].source.page == loc.page and blocks_by_id[bid].source.bbox
+            ]
+            if any(_boxes_overlap_strict((x0, y0, x1, y1), eb) for eb in other_exp_boxes):
+                return [], 'explanation_math'
+        return [ImageTarget(owner.id)], 'math_expression_explanation'
+
+    if loc_bids and (loc_bids & exp_bids):
+        # Math inside explanation blocks must NEVER fall through to stem or choices.
+        if loc_bids - exp_bids:
+            return [], 'explanation_math'
+        exp_q_hits = [q for q in parsed.questions if loc_bids & exp_bids_by_q.get(q.id, set())]
+        return _resolve_explanation_target(exp_q_hits)
+
+    exp_boxes = [
+        blocks_by_id[bid].source.bbox
+        for bid in exp_bids
+        if bid in blocks_by_id and blocks_by_id[bid].source.page == loc.page and blocks_by_id[bid].source.bbox
+    ]
+
     if len(physically_hit_qs) >= 2:
         return [], 'ambiguous'
     if not physically_hit_qs and any(_boxes_overlap_strict((x0, y0, x1, y1), eb) for eb in exp_boxes):
-        return [], 'explanation_math'
+        owned_exp_bids = {bid for bids in exp_bids_by_q.values() for bid in bids}
+        unowned_exp_boxes = [
+            blocks_by_id[bid].source.bbox
+            for bid in (exp_bids - owned_exp_bids)
+            if bid in blocks_by_id and blocks_by_id[bid].source.page == loc.page and blocks_by_id[bid].source.bbox
+        ]
+        if any(_boxes_overlap_strict((x0, y0, x1, y1), eb) for eb in unowned_exp_boxes):
+            return [], 'explanation_math'
+        exp_box_hits = [
+            q for q in parsed.questions
+            if any(
+                _boxes_overlap_strict((x0, y0, x1, y1), blocks_by_id[bid].source.bbox)
+                for bid in exp_bids_by_q.get(q.id, set())
+                if bid in blocks_by_id and blocks_by_id[bid].source.page == loc.page and blocks_by_id[bid].source.bbox
+            )
+        ]
+        return _resolve_explanation_target(exp_box_hits)
 
     # Match questions by shared non-explanation block_ids first.
     matched_qs = {}

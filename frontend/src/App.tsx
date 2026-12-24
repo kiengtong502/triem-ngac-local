@@ -41,9 +41,30 @@ function CreatorGuard() {
   const auth = useAuth();
   const location = useLocation();
   if (auth.loading) return <p role="status">Đang kiểm tra tài khoản…</p>;
-  if (auth.error) return <p role="alert">{auth.error}</p>;
+  if (auth.error) {
+    return (
+      <div className="alert">
+        <p role="alert">{auth.error}</p>
+        <button type="button" className="btn" onClick={() => void auth.refresh()}>
+          Thử lại
+        </button>
+      </div>
+    );
+  }
   if (!auth.user) return <Navigate to={`/login?returnTo=${encodeURIComponent(location.pathname + location.search + location.hash)}`} replace />;
   return <Outlet />;
+}
+
+function AuthRouteGuard() {
+  const auth = useAuth();
+  if (!auth.loading && auth.authMode === 'local') {
+    return <Navigate to="/banks" replace />;
+  }
+  return (
+    <StandaloneLayout>
+      <AuthPage />
+    </StandaloneLayout>
+  );
 }
 
 function Routing() {
@@ -65,8 +86,8 @@ function Routing() {
         </Route>
       </Route>
       <Route element={<HealthGate />}>
-        <Route path="/login" element={<StandaloneLayout><AuthPage /></StandaloneLayout>} />
-        <Route path="/register" element={<StandaloneLayout><AuthPage /></StandaloneLayout>} />
+        <Route path="/login" element={<AuthRouteGuard />} />
+        <Route path="/register" element={<AuthRouteGuard />} />
         <Route path="/s/:token" element={<CompactShell><SharedExamEntry /></CompactShell>} />
         <Route path="/attempts/:attemptId" element={<FocusLayout><AttemptRunner /></FocusLayout>} />
         <Route path="/attempts/:attemptId/result" element={<CompactShell><AttemptResult /></CompactShell>} />

@@ -5,7 +5,6 @@ Revises: 0001_library
 """
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 
 revision = '0002'
 down_revision = '0001_library'
@@ -25,7 +24,7 @@ def upgrade() -> None:
     sa.Column('size_bytes', sa.Integer(), nullable=False),
     sa.Column('storage_relpath', sa.Text(), nullable=False),
     sa.Column('page_count', sa.Integer(), nullable=True),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     sa.CheckConstraint("kind IN ('pdf', 'docx', 'md', 'txt')", name='ck_source_kind'),
     sa.CheckConstraint("role IN ('questions', 'answer_key')", name='ck_source_role'),
     sa.ForeignKeyConstraint(['bank_id'], ['banks.id'], ondelete='CASCADE'),
@@ -40,8 +39,8 @@ def upgrade() -> None:
     sa.Column('role', sa.Text(), nullable=False),
     sa.Column('request_id', sa.Text(), nullable=False),
     sa.Column('payload_fingerprint', sa.Text(), nullable=False),
-    sa.Column('request_aliases', postgresql.JSONB(astext_type=sa.Text()), server_default='{}', nullable=False),
-    sa.Column('checkpoint', postgresql.JSONB(astext_type=sa.Text()), server_default='{}', nullable=False),
+    sa.Column('request_aliases', sa.JSON(), server_default='{}', nullable=False),
+    sa.Column('checkpoint', sa.JSON(), server_default='{}', nullable=False),
     sa.Column('state', sa.Text(), server_default='queued', nullable=False),
     sa.Column('processed_units', sa.Integer(), server_default='0', nullable=False),
     sa.Column('total_units', sa.Integer(), nullable=True),
@@ -49,8 +48,8 @@ def upgrade() -> None:
     sa.Column('issue_count', sa.Integer(), server_default='0', nullable=False),
     sa.Column('error_code', sa.Text(), nullable=True),
     sa.Column('error_message', sa.Text(), nullable=True),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     sa.CheckConstraint("role IN ('questions', 'answer_key')", name='ck_job_role'),
     sa.CheckConstraint("state IN ('queued', 'running', 'succeeded', 'partial', 'failed', 'interrupted')", name='ck_job_state'),
     sa.ForeignKeyConstraint(['bank_id'], ['banks.id'], ondelete='CASCADE'),
@@ -68,10 +67,10 @@ def upgrade() -> None:
     sa.Column('block_id', sa.Text(), nullable=False),
     sa.Column('order', sa.Integer(), nullable=False),
     sa.Column('kind', sa.Text(), nullable=False),
-    sa.Column('runs', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
-    sa.Column('source', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
-    sa.Column('cells', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-    sa.Column('unclassified', sa.Boolean(), server_default='false', nullable=False),
+    sa.Column('runs', sa.JSON(), nullable=False),
+    sa.Column('source', sa.JSON(), nullable=False),
+    sa.Column('cells', sa.JSON(), nullable=True),
+    sa.Column('unclassified', sa.Boolean(), server_default=sa.false(), nullable=False),
     sa.ForeignKeyConstraint(['bank_id'], ['banks.id'], ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['document_id'], ['source_documents.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id'),
@@ -87,8 +86,8 @@ def upgrade() -> None:
     sa.Column('chapter_hint', sa.Text(), nullable=True),
     sa.Column('source_number', sa.Text(), nullable=False),
     sa.Column('choice_label', sa.Text(), nullable=True),
-    sa.Column('explanation', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
-    sa.Column('source_refs', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+    sa.Column('explanation', sa.JSON(), nullable=False),
+    sa.Column('source_refs', sa.JSON(), nullable=False),
     sa.ForeignKeyConstraint(['bank_id'], ['banks.id'], ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['document_id'], ['source_documents.id'], ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['import_job_id'], ['import_jobs.id'], ondelete='CASCADE'),

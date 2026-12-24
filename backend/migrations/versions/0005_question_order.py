@@ -13,4 +13,5 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_column('questions', 'order')
+    with op.batch_alter_table('questions') as batch_op:
+        batch_op.drop_column('order')

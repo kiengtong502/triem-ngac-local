@@ -1,11 +1,10 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, Text, UniqueConstraint, func
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Integer, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db import Base
+from app.db import Base, UTCDateTime, utc_now
 
 
 class Exam(Base):
@@ -26,12 +25,12 @@ class Exam(Base):
     scope_chapter_id: Mapped[UUID | None] = mapped_column(ForeignKey('chapters.id', ondelete='SET NULL'))
     draw_mode: Mapped[str] = mapped_column(Text)
     total_questions: Mapped[int | None] = mapped_column(Integer)
-    allocations: Mapped[list] = mapped_column(JSONB, default=list, server_default='[]')
-    settings: Mapped[dict] = mapped_column(JSONB)
+    allocations: Mapped[list] = mapped_column(JSON, default=list, server_default='[]')
+    settings: Mapped[dict] = mapped_column(JSON)
     published_version: Mapped[int | None] = mapped_column(Integer)
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default='1')
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, server_default=func.now(), onupdate=utc_now)
 
 
 class ExamVersion(Base):
@@ -43,7 +42,7 @@ class ExamVersion(Base):
     title: Mapped[str] = mapped_column(Text)
     scope_kind: Mapped[str] = mapped_column(Text)
     draw_mode: Mapped[str] = mapped_column(Text)
-    settings: Mapped[dict] = mapped_column(JSONB)
-    selection_rules: Mapped[dict] = mapped_column(JSONB)
-    question_pool_snapshot: Mapped[list] = mapped_column(JSONB)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    settings: Mapped[dict] = mapped_column(JSON)
+    selection_rules: Mapped[dict] = mapped_column(JSON)
+    question_pool_snapshot: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, server_default=func.now())

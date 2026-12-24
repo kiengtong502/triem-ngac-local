@@ -1,11 +1,14 @@
 import { Plus, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { api, ApiError, createRequestId } from '../../api/client';
 import type { components } from '../../api/types';
 import { ownerImageUrl } from '../../components/QuestionImages';
 import Select from '../../components/Select';
 import ImageEditor from './ImageEditor';
 import {
+  buildExplanationImages,
+  buildInlineImageLabels,
+  clampInlineImageScale,
   fromDisplayInlineTokens,
   getInlineImageLabelMap,
   insertInlineImageToken,
@@ -19,6 +22,7 @@ import { plainTextToRuns, runsToPlainText, TextRuns } from './TextRuns';
 
 type ChapterDraft = components['schemas']['ChapterDraft'];
 type ChoiceDraft = components['schemas']['ChoiceDraft'];
+type ImageRef = components['schemas']['QuestionImageRef'];
 type QuestionDraft = components['schemas']['QuestionDraft'];
 type UpdateQuestion = components['schemas']['UpdateQuestion'];
 
@@ -35,6 +39,23 @@ interface QuestionEditorProps {
   onSaveStateChange?: (state: { saveState: QuestionEditorSaveState; imagePending: boolean }) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onSaved: (updated: QuestionDraft) => void;
+}
+
+function mergeExplanationImages(
+  base: ImageRef[],
+  explanation: QuestionDraft['explanation'],
+  stemImages: QuestionDraft['stem_images'],
+  choices: QuestionDraft['choices'],
+): ImageRef[] {
+  const merged = [...base];
+  const seen = new Set(merged.map((img) => img.asset_id));
+  for (const img of buildExplanationImages(explanation, stemImages, choices)) {
+    if (!seen.has(img.asset_id)) {
+      seen.add(img.asset_id);
+      merged.push(img);
+    }
+  }
+  return merged;
 }
 
 export default function QuestionEditor(props: QuestionEditorProps) {
@@ -54,12 +75,25 @@ function QuestionEditorSession({
   onSaved,
 }: QuestionEditorProps) {
   const [draft, setDraft] = useState<QuestionDraft>(question);
+  const [explanationImages, setExplanationImages] = useState<ImageRef[]>(() =>
+    buildExplanationImages(question.explanation, question.stem_images, question.choices),
+  );
+  const [explanationScales, setExplanationScales] = useState<Record<string, number>>(() => {
+    const initialImages = buildExplanationImages(
+      question.explanation,
+      question.stem_images,
+      question.choices,
+    );
+    return toDisplayInlineTokens(runsToPlainText(question.explanation), initialImages).scales;
+  });
   const [saveState, setSaveState] = useState<QuestionEditorSaveState>('clean');
   const [pendingImages, setPendingImages] = useState<Record<string, boolean>>({});
   const imagePending = Object.values(pendingImages).some(Boolean);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [imageValidationAttempt, setImageValidationAttempt] = useState(0);
   const stemInputRef = useRef<HTMLTextAreaElement>(null);
+  const explanationInputRef = useRef<HTMLTextAreaElement>(null);
+  const explanationTouchedRef = useRef(false);
   const choiceInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const isDirty = saveState === 'dirty' || saveState === 'error' || imagePending;
@@ -216,6 +250,74 @@ function QuestionEditorSession({
     }));
   }
 
+  function getExplanationSelection(): { rawStart?: number; rawEnd?: number } {
+    const input = explanationInputRef.current;
+    if (!input) return {};
+    const rawStart = input.selectionStart;
+    const rawEnd = input.selectionEnd;
+    if (
+      !explanationTouchedRef.current &&
+      document.activeElement !== input &&
+      rawStart === 0 &&
+      rawEnd === 0 &&
+      input.value.length > 0
+    ) {
+      return {};
+    }
+    return { rawStart, rawEnd };
+  }
+
+  function handleInsertExplanationInline(assetId: string) {
+    const { rawStart, rawEnd } = getExplanationSelection();
+    updateDraft((prev) => {
+      const current = runsToPlainText(prev.explanation);
+      const currentImages = mergeExplanationImages(
+        explanationImages,
+        prev.explanation,
+        prev.stem_images,
+        prev.choices,
+      );
+      const start = mapDisplayOffsetToCanonical(current, currentImages, rawStart);
+      const end = mapDisplayOffsetToCanonical(current, currentImages, rawEnd);
+      const next = insertInlineImageToken(current, assetId, start, end);
+      return next === current ? prev : { ...prev, explanation: plainTextToRuns(next) };
+    });
+  }
+
+  function handleScaleExplanationInline(assetId: string, scale: number) {
+    const { rawStart, rawEnd } = getExplanationSelection();
+    const clamped = clampInlineImageScale(scale);
+    setExplanationScales((prev) => ({ ...prev, [assetId]: clamped }));
+    updateDraft((prev) => {
+      const current = runsToPlainText(prev.explanation);
+      const currentImages = mergeExplanationImages(
+        explanationImages,
+        prev.explanation,
+        prev.stem_images,
+        prev.choices,
+      );
+      const start = mapDisplayOffsetToCanonical(current, currentImages, rawStart);
+      const end = mapDisplayOffsetToCanonical(current, currentImages, rawEnd);
+      const next = setInlineImageScale(current, assetId, clamped, start, end);
+      return next === current ? prev : { ...prev, explanation: plainTextToRuns(next) };
+    });
+  }
+
+  function handleRemoveExplanationInline(assetId: string) {
+    const displayToken = getInlineImageLabelMap(effectiveExplanationImages).get(assetId)?.token;
+    setExplanationScales((prev) => {
+      if (!(assetId in prev)) return prev;
+      const next = { ...prev };
+      delete next[assetId];
+      return next;
+    });
+    updateDraft((prev) => {
+      const current = runsToPlainText(prev.explanation);
+      const next = removeInlineImageTokens(current, assetId, displayToken);
+      return next === current ? prev : { ...prev, explanation: plainTextToRuns(next) };
+    });
+  }
+
   function handleFormatDecision(
     choiceId: string,
     decision: 'strip_answer_marks' | 'keep_semantic' | '',
@@ -255,6 +357,15 @@ function QuestionEditorSession({
         body: JSON.stringify(payload),
       });
       setDraft(updated);
+      const updatedExpImages = buildExplanationImages(
+        updated.explanation,
+        updated.stem_images,
+        updated.choices,
+      );
+      setExplanationImages(updatedExpImages);
+      setExplanationScales(
+        toDisplayInlineTokens(runsToPlainText(updated.explanation), updatedExpImages).scales,
+      );
       setSaveStateSynced('saved');
       onSaved(updated);
     } catch (err: unknown) {
@@ -281,6 +392,22 @@ function QuestionEditorSession({
   const { displayText: stemDisplayText } = toDisplayInlineTokens(
     stemCanonical,
     draft.stem_images,
+  );
+  const explanationCanonical = runsToPlainText(draft.explanation);
+  const effectiveExplanationImages = useMemo(
+    () =>
+      mergeExplanationImages(
+        explanationImages,
+        draft.explanation,
+        draft.stem_images,
+        draft.choices,
+      ),
+    [explanationImages, draft.explanation, draft.stem_images, draft.choices],
+  );
+  const explanationLabels = buildInlineImageLabels(effectiveExplanationImages);
+  const { displayText: explanationDisplayText } = toDisplayInlineTokens(
+    explanationCanonical,
+    effectiveExplanationImages,
   );
 
   return (
@@ -356,11 +483,6 @@ function QuestionEditorSession({
             });
           }}
         />
-        <span className="field-hint">
-          Hỗ trợ LaTeX: <code>$...$</code> cùng dòng, <code>$$...$$</code> riêng dòng (ví dụ:{' '}
-          <code>$\frac{'{a}'}{'{b}'}$</code>, <code>$\int_0^1 x^2\,dx$</code>,{' '}
-          <code>$\sum_{'{i=1}'}^n$</code>).
-        </span>
         {stemCanonical.trim().length > 0 && (
           <div
             className="preview-box editor-live-preview"
@@ -531,14 +653,111 @@ function QuestionEditorSession({
       <div className="field">
         <label htmlFor="editor-explanation">Lời giải</label>
         <textarea
+          ref={explanationInputRef}
           id="editor-explanation"
           className="textarea"
-          value={runsToPlainText(draft.explanation)}
-          onChange={(e) =>
-            updateDraft((prev) => ({ ...prev, explanation: plainTextToRuns(e.target.value) }))
-          }
+          value={explanationDisplayText}
+          onFocus={() => {
+            explanationTouchedRef.current = true;
+          }}
+          onClick={() => {
+            explanationTouchedRef.current = true;
+          }}
+          onKeyUp={() => {
+            explanationTouchedRef.current = true;
+          }}
+          onChange={(e) => {
+            explanationTouchedRef.current = true;
+            const nextDisplay = e.target.value;
+            const currentScales = {
+              ...explanationScales,
+              ...toDisplayInlineTokens(explanationCanonical, effectiveExplanationImages).scales,
+            };
+            const nextCanonical = fromDisplayInlineTokens(
+              nextDisplay,
+              effectiveExplanationImages,
+              currentScales,
+            );
+            const nextImages = buildExplanationImages(
+              plainTextToRuns(nextCanonical),
+              draft.stem_images,
+              draft.choices,
+            );
+            if (nextImages.some((img) => !explanationImages.some((prev) => prev.asset_id === img.asset_id))) {
+              setExplanationImages((prev) => {
+                const seen = new Set(prev.map((img) => img.asset_id));
+                return [...prev, ...nextImages.filter((img) => !seen.has(img.asset_id))];
+              });
+            }
+            setExplanationScales(currentScales);
+            updateDraft((prev) => ({
+              ...prev,
+              explanation: plainTextToRuns(nextCanonical),
+            }));
+          }}
         />
+        {explanationLabels.length > 0 && (
+          <div
+            className="editor-inline-legend"
+            role="group"
+            aria-label="Đối chiếu ảnh trong lời giải"
+          >
+            {explanationLabels.map((label) => (
+              <span key={label.assetId} className="editor-inline-legend-item">
+                <span className="badge image-inline-badge">{label.badge}</span>
+                <img
+                  className="editor-inline-legend-thumb"
+                  src={ownerImageUrl(label.assetId)}
+                  alt=""
+                />
+              </span>
+            ))}
+          </div>
+        )}
+        {explanationCanonical.trim().length > 0 && (
+          <div
+            className="preview-box editor-live-preview"
+            role="region"
+            aria-label="Xem trước lời giải"
+          >
+            <span className="editor-live-preview-label">Xem trước</span>
+            <div className="editor-live-preview-content">
+              <TextRuns
+                runs={draft.explanation}
+                images={effectiveExplanationImages}
+                imageUrl={ownerImageUrl}
+              />
+            </div>
+          </div>
+        )}
       </div>
+
+      {bankId && (
+        <ImageEditor
+          key={`explanation-${draft.id}`}
+          bankId={bankId}
+          title="Ảnh lời giải"
+          inlineOnly
+          images={effectiveExplanationImages}
+          text={explanationCanonical}
+          validationAttempt={imageValidationAttempt}
+          onPendingChange={(pending) =>
+            setPendingImages((prev) => ({ ...prev, explanation: pending }))
+          }
+          onChange={(update) => {
+            setExplanationImages((prev) =>
+              update(
+                mergeExplanationImages(prev, draft.explanation, draft.stem_images, draft.choices),
+              ),
+            );
+            setSaveStateSynced('dirty');
+            setErrorMessage(null);
+          }}
+          onInsertInline={handleInsertExplanationInline}
+          onScaleChange={handleScaleExplanationInline}
+          onRemoveInline={handleRemoveExplanationInline}
+        />
+      )}
     </section>
   );
 }

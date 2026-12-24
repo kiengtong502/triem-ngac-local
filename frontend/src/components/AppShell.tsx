@@ -1,14 +1,15 @@
 import {
   ChevronRight,
+  Database,
+  Download,
   FileUp,
   History,
   House,
   LibraryBig,
-  LogIn,
-  LogOut,
+  Moon,
   Plus,
-  User,
-  UserPlus,
+  Settings,
+  Sun,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
@@ -25,10 +26,16 @@ import {
 } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 import { ApiError } from '../api/client';
+import {
+  downloadDatabaseBackup,
+  fetchSystemStorage,
+  formatStorageBytes,
+  type SystemStorageStatus,
+} from '../api/system';
 import { useAuth } from '../features/auth/AuthContext';
 import { Brand } from './Brand';
 import BrandMark from './BrandMark';
-import ThemeToggle from './ThemeToggle';
+import ThemeToggle, { toggleTheme, useTheme } from './ThemeToggle';
 
 export { Brand };
 
@@ -38,8 +45,8 @@ let lastRailHighlightTop: number | null = null;
 let lastBottomBubbleX: number | null = null;
 
 type ShellMode = 'app' | 'compact' | 'focus';
-type MenuKind = 'create' | 'account';
-type MenuSource = 'rail' | 'header' | 'bottom';
+type MenuKind = 'create' | 'settings';
+type MenuSource = 'rail' | 'bottom';
 
 interface MenuState {
   kind: MenuKind;
@@ -277,13 +284,17 @@ export function AppLayout({
   footer?: ReactNode;
 }): React.JSX.Element {
   const auth = useAuth();
+  const theme = useTheme();
   const location = useLocation();
   const activeNav = resolveActiveNav(location.pathname);
 
   const [collapsed, setCollapsed] = useState<boolean>(readRailCollapsed);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [loggingOut, setLoggingOut] = useState(false);
-  const [logoutError, setLogoutError] = useState('');
+  const [storage, setStorage] = useState<SystemStorageStatus | null>(null);
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [storageError, setStorageError] = useState('');
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
+  const [backupError, setBackupError] = useState('');
   const [headerHidden, setHeaderHidden] = useState(false);
 
   const routeKey = location.pathname + location.search;
@@ -291,7 +302,7 @@ export function AppLayout({
   if (routeKey !== prevRouteKey) {
     setPrevRouteKey(routeKey);
     setMenu(null);
-    setLogoutError('');
+    setBackupError('');
     setHeaderHidden(false);
   }
 
@@ -355,7 +366,7 @@ export function AppLayout({
 
   function toggleMenu(kind: MenuKind, source: MenuSource, event: ReactMouseEvent<HTMLButtonElement>) {
     const trigger = event.currentTarget;
-    setLogoutError('');
+    setBackupError('');
     setMenu((current) => {
       if (current && current.kind === kind && current.source === source) {
         return null;
@@ -364,16 +375,43 @@ export function AppLayout({
     });
   }
 
-  async function handleLogout() {
-    setLoggingOut(true);
-    setLogoutError('');
+  useEffect(() => {
+    if (menu?.kind !== 'settings') return;
+    let active = true;
+    setStorageLoading(true);
+    setStorageError('');
+    fetchSystemStorage()
+      .then((data) => {
+        if (!active) return;
+        setStorage(data);
+        auth.setAuthMode(data.auth_mode);
+      })
+      .catch((reason: unknown) => {
+        if (!active) return;
+        setStorageError(
+          reason instanceof ApiError ? reason.message : 'Không tải được thông số dữ liệu.',
+        );
+      })
+      .finally(() => {
+        if (active) setStorageLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [menu?.kind, auth.setAuthMode]);
+
+  async function handleDownloadBackup() {
+    if (downloadingBackup) return;
+    setDownloadingBackup(true);
+    setBackupError('');
     try {
-      await auth.logout();
-      setMenu(null);
+      await downloadDatabaseBackup();
     } catch (reason: unknown) {
-      setLogoutError(reason instanceof ApiError ? reason.message : 'Không thể kết nối máy chủ. Vui lòng thử lại.');
+      setBackupError(
+        reason instanceof ApiError ? reason.message : 'Không thể tạo bản sao dữ liệu. Vui lòng thử lại.',
+      );
     } finally {
-      setLoggingOut(false);
+      setDownloadingBackup(false);
     }
   }
 
@@ -444,7 +482,7 @@ export function AppLayout({
         const fallbackX =
           isBottomMenuOpen && menu?.kind === 'create'
             ? '50%'
-            : isBottomMenuOpen && menu?.kind === 'account'
+            : isBottomMenuOpen && menu?.kind === 'settings'
               ? '90%'
               : activeNav
                 ? fallbackMap[activeNav]
@@ -506,40 +544,43 @@ export function AppLayout({
     hl.style.transform = `translateY(${item.offsetTop - pop.clientTop}px)`;
   }, []);
 
+  const positionPopover = useCallback(() => {
+    const pop = popoverRef.current;
+    if (!menu || !pop) return;
+
+    const r = menu.trigger.getBoundingClientRect();
+    const h = pop.offsetHeight || 180;
+    const w = pop.offsetWidth || 280;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = window.innerHeight;
+    let left = r.right - w;
+    let top = r.bottom + 8;
+    let origin = '100% 0';
+
+    if (menu.source === 'rail') {
+      const rail = menu.trigger.closest('.rail')?.getBoundingClientRect();
+      left = (rail ? rail.right : r.right) + 10;
+      top = menu.kind === 'settings' ? r.bottom - h : r.top;
+      origin = menu.kind === 'settings' ? '0 100%' : '0 12px';
+    } else if (menu.source === 'bottom') {
+      const bottomNav = menu.trigger.closest('.bottom-nav')?.getBoundingClientRect();
+      left = r.left + r.width / 2 - w / 2;
+      top = (bottomNav ? bottomNav.top - 33 : r.top) - h - 10;
+      origin = '50% 100%';
+    }
+
+    left = Math.max(12, Math.min(left, Math.max(12, vw - w - 12)));
+    top = Math.max(12, Math.min(top, Math.max(12, vh - h - 12)));
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+    pop.style.transformOrigin = origin;
+  }, [menu]);
+
   useLayoutEffect(() => {
     const pop = popoverRef.current;
     if (!menu || !pop) return;
 
-    const position = () => {
-      const r = menu.trigger.getBoundingClientRect();
-      const h = pop.offsetHeight || 180;
-      const w = pop.offsetWidth || 280;
-      const vw = document.documentElement.clientWidth || window.innerWidth;
-      const vh = window.innerHeight;
-      let left = r.right - w;
-      let top = r.bottom + 8;
-      let origin = '100% 0';
-
-      if (menu.source === 'rail') {
-        const rail = menu.trigger.closest('.rail')?.getBoundingClientRect();
-        left = (rail ? rail.right : r.right) + 10;
-        top = r.top;
-        origin = '0 12px';
-      } else if (menu.source === 'bottom') {
-        const bottomNav = menu.trigger.closest('.bottom-nav')?.getBoundingClientRect();
-        left = r.left + r.width / 2 - w / 2;
-        top = (bottomNav ? bottomNav.top - 33 : r.top) - h - 10;
-        origin = '50% 100%';
-      }
-
-      left = Math.max(12, Math.min(left, Math.max(12, vw - w - 12)));
-      top = Math.max(12, Math.min(top, Math.max(12, vh - h - 12)));
-      pop.style.left = `${left}px`;
-      pop.style.top = `${top}px`;
-      pop.style.transformOrigin = origin;
-    };
-
-    position();
+    positionPopover();
 
     const items = Array.from(pop.querySelectorAll<HTMLElement>('[role="menuitem"]'));
     items.forEach((node, index) => {
@@ -549,7 +590,12 @@ export function AppLayout({
       items[0].focus();
       moveHighlight(items[0]);
     }
-  }, [menu, moveHighlight]);
+  }, [menu, positionPopover, moveHighlight]);
+
+  useLayoutEffect(() => {
+    if (!menu) return;
+    positionPopover();
+  }, [menu, positionPopover, storage, storageLoading, backupError]);
 
   // Outside click, scroll, resize, Escape handling for Popover
   useEffect(() => {
@@ -776,16 +822,18 @@ export function AppLayout({
             <button
               type="button"
               aria-haspopup="menu"
-              aria-expanded={menu?.kind === 'account' && menu.source === 'rail'}
-              title="Tài khoản"
-              onClick={(event) => toggleMenu('account', 'rail', event)}
+              aria-expanded={menu?.kind === 'settings' && menu.source === 'rail'}
+              title="Dữ liệu & Cài đặt"
+              onClick={(event) => toggleMenu('settings', 'rail', event)}
             >
-              <span className="avatar">
-                <User size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span className="settings-badge" aria-hidden="true">
+                <Database size={17} strokeWidth={1.75} aria-hidden="true" />
               </span>
               <span className="rail-label">
-                Tài khoản
-                <small className="session-label">{auth.user ? auth.user.display_name : 'Khách'}</small>
+                Dữ liệu &amp; Cài đặt
+                <small className="session-label">
+                  {storage?.database_dialect === 'postgresql' ? 'PostgreSQL · Cục bộ' : 'SQLite · Cục bộ'}
+                </small>
               </span>
             </button>
           </div>
@@ -807,16 +855,6 @@ export function AppLayout({
             </div>
             <div className="header-tools">
               <ThemeToggle id="header-theme" />
-              <button
-                type="button"
-                className="header-account btn btn-ghost"
-                aria-haspopup="menu"
-                aria-expanded={menu?.kind === 'account' && menu.source === 'header'}
-                aria-label="Mở menu tài khoản"
-                onClick={(event) => toggleMenu('account', 'header', event)}
-              >
-                <User size={20} strokeWidth={1.75} aria-hidden="true" />
-              </button>
             </div>
           </header>
         )}
@@ -891,13 +929,13 @@ export function AppLayout({
           <button
             type="button"
             aria-haspopup="menu"
-            aria-expanded={menu?.kind === 'account' && menu.source === 'bottom'}
-            onClick={(event) => toggleMenu('account', 'bottom', event)}
+            aria-expanded={menu?.kind === 'settings' && menu.source === 'bottom'}
+            onClick={(event) => toggleMenu('settings', 'bottom', event)}
           >
             <span>
-              <User size={21} strokeWidth={1.75} aria-hidden="true" />
+              <Settings size={21} strokeWidth={1.75} aria-hidden="true" />
             </span>
-            <span>Tài khoản</span>
+            <span>Cài đặt</span>
           </button>
         </nav>
       )}
@@ -906,71 +944,105 @@ export function AppLayout({
         <motion.div
           ref={popoverRef}
           id="popover"
-          className="u413 u408"
+          className={`u413 u408${menu.kind === 'settings' ? ' settings-popover' : ''}`}
           role="menu"
-          aria-label={menu.kind === 'create' ? 'Tạo nội dung' : 'Tài khoản'}
+          aria-label={menu.kind === 'create' ? 'Tạo nội dung' : 'Dữ liệu & Cài đặt'}
           onKeyDown={onPopoverKeyDown}
           initial={{ opacity: 0, y: -6, scale: 0.97 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.16, ease: MOTION_EASE }}
         >
           <span ref={highlightRef} className="moving-highlight" aria-hidden="true" />
-          {menu.kind === 'account' ? (
+          {menu.kind === 'settings' ? (
             <>
-              <div className="account-head">
-                <span className="avatar">
-                  <User size={18} strokeWidth={1.75} aria-hidden="true" />
+              <div className="settings-head">
+                <span className="settings-status-row">
+                  <span className="status-dot" aria-hidden="true" />
+                  <strong>
+                    {storage?.database_dialect === 'postgresql'
+                      ? 'Lưu trữ · PostgreSQL'
+                      : 'Lưu cục bộ · SQLite'}
+                  </strong>
                 </span>
-                <div>
-                  <strong>{auth.user ? auth.user.display_name : 'Chưa đăng nhập'}</strong>
-                  {auth.user && <small>{auth.user.email}</small>}
-                </div>
+                {storage?.database_file_name && (
+                  <small className="settings-file">{storage.database_file_name}</small>
+                )}
               </div>
-              {auth.user ? (
-                <>
-                  <button
-                    type="button"
-                    className="menu-item"
-                    role="menuitem"
-                    disabled={loggingOut}
-                    onClick={handleLogout}
-                    onFocus={(event) => moveHighlight(event.currentTarget)}
-                    onPointerEnter={(event) => moveHighlight(event.currentTarget)}
-                  >
-                    <LogOut size={18} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{loggingOut ? 'Đang đăng xuất…' : 'Đăng xuất'}</span>
-                  </button>
-                  {logoutError && (
-                    <p role="alert" className="error-inline" style={{ padding: '4px 10px 8px', margin: 0 }}>
-                      {logoutError}
-                    </p>
-                  )}
-                </>
-              ) : (
-                <>
-                  <Link
-                    className="menu-item"
-                    role="menuitem"
-                    to="/login"
-                    onClick={() => handleNavLinkClick('/login')}
-                    onFocus={(event) => moveHighlight(event.currentTarget)}
-                    onPointerEnter={(event) => moveHighlight(event.currentTarget)}
-                  >
-                    <LogIn size={18} strokeWidth={1.75} aria-hidden="true" />
-                    <span>Đăng nhập</span>
-                  </Link>
-                  <Link
-                    className="menu-item"
-                    role="menuitem"
-                    to="/register"
-                    onClick={() => handleNavLinkClick('/register')}
-                    onFocus={(event) => moveHighlight(event.currentTarget)}
-                    onPointerEnter={(event) => moveHighlight(event.currentTarget)}
-                  >
-                    <UserPlus size={18} strokeWidth={1.75} aria-hidden="true" />
-                    <span>Đăng ký</span>
-                  </Link>
-                </>
+
+              <div className="settings-stats-wrap">
+                {storageLoading && !storage ? (
+                  <p className="settings-note" role="status">
+                    Đang tải thông số dữ liệu…
+                  </p>
+                ) : storage ? (
+                  <dl className="settings-stats">
+                    <div className="settings-stat">
+                      <dt>Dung lượng DB</dt>
+                      <dd>{formatStorageBytes(storage.database_size_bytes)}</dd>
+                    </div>
+                    <div className="settings-stat">
+                      <dt>Bộ câu hỏi</dt>
+                      <dd>{storage.banks_count}</dd>
+                    </div>
+                    <div className="settings-stat">
+                      <dt>Câu hỏi</dt>
+                      <dd>{storage.questions_count}</dd>
+                    </div>
+                    <div className="settings-stat">
+                      <dt>Đề thi</dt>
+                      <dd>{storage.exams_count}</dd>
+                    </div>
+                  </dl>
+                ) : storageError ? (
+                  <p className="settings-note error-inline" role="alert">
+                    {storageError}
+                  </p>
+                ) : null}
+              </div>
+
+              <button
+                type="button"
+                className="menu-item"
+                role="menuitem"
+                disabled={downloadingBackup || (storage !== null && storage.database_dialect !== 'sqlite')}
+                onClick={handleDownloadBackup}
+                onFocus={(event) => moveHighlight(event.currentTarget)}
+                onPointerEnter={(event) => moveHighlight(event.currentTarget)}
+              >
+                <Download size={18} strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  {downloadingBackup ? 'Đang tạo bản sao…' : 'Tải bản sao dữ liệu (.db)'}
+                  <small>
+                    {storage && storage.database_dialect !== 'sqlite'
+                      ? 'Chỉ hỗ trợ cơ sở dữ liệu SQLite'
+                      : 'Lưu tệp sao lưu cơ sở dữ liệu'}
+                  </small>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="menu-item"
+                role="menuitem"
+                onClick={(event) => toggleTheme(event.currentTarget)}
+                onFocus={(event) => moveHighlight(event.currentTarget)}
+                onPointerEnter={(event) => moveHighlight(event.currentTarget)}
+              >
+                {theme === 'dark' ? (
+                  <Moon size={18} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Sun size={18} strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <span>
+                  Giao diện: {theme === 'dark' ? 'Tối' : 'Sáng'}
+                  <small>{theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}</small>
+                </span>
+              </button>
+
+              {backupError && (
+                <p role="alert" className="error-inline settings-error">
+                  {backupError}
+                </p>
               )}
             </>
           ) : (

@@ -125,8 +125,8 @@ export default function UndoReview({
         </div>
       </div>
 
-      <form className="row" style={{ alignItems: 'flex-end' }} onSubmit={handlePreview}>
-        <div className="field" style={{ flex: 1, minWidth: 240 }}>
+      <form className="row undo-lookup-row" onSubmit={handlePreview}>
+        <div className="field undo-lookup-field">
           <label htmlFor="undo-operation-id">Mã thao tác ghép</label>
           <input
             id="undo-operation-id"
@@ -136,7 +136,7 @@ export default function UndoReview({
             placeholder="Nhập mã thao tác ghép"
           />
         </div>
-        <button type="submit" className="btn btn-primary" disabled={loading}>
+        <button type="submit" className="btn btn-primary undo-lookup-submit" disabled={loading}>
           {loading ? 'Đang tải...' : 'Xem trước hoàn tác'}
         </button>
       </form>

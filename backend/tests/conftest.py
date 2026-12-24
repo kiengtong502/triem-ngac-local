@@ -5,7 +5,6 @@ from uuid import uuid4
 import pytest
 from dotenv import load_dotenv
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from alembic import command
@@ -15,35 +14,52 @@ from sqlalchemy import text
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 os.environ.setdefault('SESSION_SECRET', 'test-only-session-secret-not-for-production')
+os.environ['AUTH_MODE'] = 'multi_user'
+os.environ['ALLOWED_ORIGINS'] = 'http://127.0.0.1:8100,http://localhost:8100,http://127.0.0.1:5173,http://localhost:5173'
+
+PROTECTED_POSTGRES_DBS = frozenset({
+    'triem_ngac_dev',
+    'triem_ngac_document_images_acceptance_test',
+    'triem_ngac_document_images_test',
+    'triem_ngac_images_preview_test',
+})
 
 
 @pytest.fixture(scope='session')
-def test_engine(request):
-    url = make_url(os.environ["TEST_DATABASE_URL"])
-    if not url.database or not url.database.endswith("_test"):
-        raise ValueError("Test database name must end with _test")
-    if url.drivername != "postgresql+psycopg":
-        raise ValueError("Integration tests require PostgreSQL with psycopg")
-    if url.database == 'triem_ngac_images_preview_test':
-        raise ValueError('Acceptance preview data must never be used by test suites')
-    if any(Path(str(item.path)).name.startswith('test_import_image_') for item in request.session.items):
-        if url.database != 'triem_ngac_document_images_test':
-            raise ValueError('Document image integration tests require triem_ngac_document_images_test')
-        data_dir = Path(os.environ.get('DATA_DIR', '')).resolve()
-        evidence_root = Path(__file__).resolve().parents[2] / 'tmp' / 'document-images'
-        if not data_dir.is_relative_to(evidence_root.resolve()):
-            raise ValueError('Document image tests require a dedicated DATA_DIR under worktree/tmp/document-images')
-    engine = create_engine(url, connect_args={"connect_timeout": 3})
+def test_engine(tmp_path_factory):
     from app.config import get_settings
+    from app.db import build_engine, get_engine, is_sqlite_url
+
+    configured = os.environ.get("TEST_DATABASE_URL", "").strip()
+    if configured:
+        url = make_url(configured)
+        if not is_sqlite_url(url):
+            if not url.database or not url.database.endswith("_test"):
+                raise ValueError("Test database name must end with _test")
+            if url.database in PROTECTED_POSTGRES_DBS:
+                raise ValueError(f"Protected PostgreSQL database {url.database!r} must not be used by test suites")
+            if url.drivername != "postgresql+psycopg":
+                raise ValueError("PostgreSQL tests require postgresql+psycopg")
+    else:
+        db_file = tmp_path_factory.mktemp("sqlite_db") / "triem_ngac_test.db"
+        url = make_url(f"sqlite:///{db_file.as_posix()}")
+
+    engine = build_engine(url)
     previous = os.environ.get('DATABASE_URL')
     os.environ['DATABASE_URL'] = url.render_as_string(hide_password=False)
     get_settings.cache_clear()
+    if get_engine.cache_info().currsize:
+        get_engine().dispose()
+        get_engine.cache_clear()
     try:
         config = Config(str(Path(__file__).resolve().parents[1] / 'alembic.ini'))
         config.set_main_option('path_separator', 'os')
         command.upgrade(config, 'head')
         yield engine
     finally:
+        if get_engine.cache_info().currsize:
+            get_engine().dispose()
+            get_engine.cache_clear()
         if previous is None:
             os.environ.pop('DATABASE_URL', None)
         else:
@@ -54,10 +70,16 @@ def test_engine(request):
 
 @pytest.fixture
 def session(test_engine):
-    # Real commits let another connection verify durability. Only the guarded _test DB is cleared.
+    from app.db import metadata
+
+    # Real commits let another connection verify durability. Only the isolated test DB is cleared.
     def clear():
         with test_engine.begin() as connection:
-            connection.execute(text('TRUNCATE choices, questions, chapters, banks, user_sessions, users CASCADE'))
+            if test_engine.dialect.name == 'sqlite':
+                for table in reversed(metadata.sorted_tables):
+                    connection.execute(table.delete())
+            else:
+                connection.execute(text('TRUNCATE choices, questions, chapters, banks, user_sessions, users CASCADE'))
     clear()
     try:
         with Session(test_engine) as db_session:

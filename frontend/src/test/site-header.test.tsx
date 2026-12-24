@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import App, { resetHealthGateForTests } from '../App';
@@ -19,12 +19,45 @@ afterEach(() => {
   resetHealthGateForTests();
 });
 
-function setup(path = '/') {
+function setup(path = '/', options?: { authMode?: 'local' | 'multi_user' }) {
+  const isLocal = (options?.authMode ?? 'local') === 'local';
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
-      if (url.endsWith('/me')) return new Response(JSON.stringify({ id: 'u', email: 'an@example.test', display_name: 'An' }));
+      if (url.endsWith('/me')) {
+        return new Response(
+          JSON.stringify(
+            isLocal
+              ? { id: 'local-u', email: 'local@triemngac.local', display_name: 'Cục bộ' }
+              : { id: 'u', email: 'an@example.test', display_name: 'An' },
+          ),
+        );
+      }
       if (url.endsWith('/health')) return new Response(JSON.stringify({ status: 'ok', database: 'ok' }));
+      if (url.endsWith('/system/storage')) {
+        return new Response(
+          JSON.stringify({
+            auth_mode: isLocal ? 'local' : 'multi_user',
+            database_dialect: 'sqlite',
+            database_file_name: 'triem_ngac.db',
+            database_size_bytes: 131072,
+            banks_count: 3,
+            questions_count: 42,
+            exams_count: 5,
+            attempts_count: 9,
+            status: 'ok',
+          }),
+        );
+      }
+      if (url.endsWith('/system/backup')) {
+        return new Response('SQLite format 3', {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Disposition': 'attachment; filename="triem-ngac-backup-2026-12-23.db"',
+          },
+        });
+      }
       return new Response('[]');
     }),
   );
@@ -70,7 +103,11 @@ it('renders Expanding Side Rail #040, Bottom Bar #041 and Transparent Context He
     '/my-attempts',
   ]);
   expect(within(bottomNav).getByRole('button', { name: 'Tạo đề' })).toBeInTheDocument();
-  expect(within(bottomNav).getByRole('button', { name: 'Tài khoản' })).toBeInTheDocument();
+  expect(within(bottomNav).getByRole('button', { name: 'Cài đặt' })).toBeInTheDocument();
+
+  const railBottom = rail.querySelector('.rail-bottom') as HTMLElement;
+  expect(within(railBottom).getByRole('button', { name: /Dữ liệu & Cài đặt/ })).toBeInTheDocument();
+  expect(within(railBottom).getByText('SQLite · Cục bộ')).toBeInTheDocument();
 
   const header = document.getElementById('context-header') as HTMLElement;
   expect(header).toBeInTheDocument();
@@ -80,10 +117,9 @@ it('renders Expanding Side Rail #040, Bottom Bar #041 and Transparent Context He
 
   const tools = header.querySelector('.header-tools') as HTMLElement;
   const toolButtons = Array.from(tools.querySelectorAll('button'));
-  expect(toolButtons).toHaveLength(2);
+  expect(toolButtons).toHaveLength(1);
   expect(toolButtons[0]).toHaveAttribute('data-action', 'theme');
-  expect(toolButtons[1]).toHaveClass('header-account');
-  expect(toolButtons[1].textContent).toBe('');
+  expect(header.querySelector('.header-account')).toBeNull();
 });
 
 it('persists rail collapse state to triem-ngac-rail-collapsed in localStorage', async () => {
@@ -107,60 +143,62 @@ it('persists rail collapse state to triem-ngac-rail-collapsed in localStorage', 
   expect(localStorage.getItem(RAIL_STORAGE_KEY)).toBe('collapsed');
 });
 
-it('handles account popover open, Escape restore focus, outside click, and logout retry', async () => {
+it('handles Data & Settings popover open, storage metrics, backup download, theme sync, Escape and outside click', async () => {
+  const createObjectURL = vi.fn(() => 'blob:triem-ngac-backup');
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+
   setup('/');
-  await screen.findByText('An');
+  await screen.findByRole('heading', { level: 1 });
 
-  let rejectLogout: (reason: Error) => void = () => {};
-  vi.mocked(fetch).mockImplementationOnce(
-    () =>
-      new Promise<Response>((_, reject) => {
-        rejectLogout = reject;
-      }),
-  );
-
-  const header = document.getElementById('context-header') as HTMLElement;
-  const trigger = within(header).getByRole('button', { name: 'Mở menu tài khoản' });
+  const rail = document.querySelector('aside.rail') as HTMLElement;
+  const trigger = within(rail).getByRole('button', { name: /Dữ liệu & Cài đặt/ });
   trigger.focus();
   fireEvent.click(trigger);
 
-  const menu = screen.getByRole('menu', { name: 'Tài khoản' });
-  expect(menu).toHaveTextContent('An');
-  expect(menu).toHaveTextContent('an@example.test');
-  const logoutBtn = within(menu).getByRole('menuitem', { name: 'Đăng xuất' });
-  expect(logoutBtn).toHaveFocus();
+  const menu = screen.getByRole('menu', { name: 'Dữ liệu & Cài đặt' });
+  expect(await within(menu).findByText('128,0 KB')).toBeInTheDocument();
+  expect(menu).toHaveTextContent('Lưu cục bộ · SQLite');
+  expect(menu).toHaveTextContent('triem_ngac.db');
+  expect(menu).toHaveTextContent('42');
 
+  const backupBtn = within(menu).getByRole('menuitem', { name: /Tải bản sao dữ liệu/ });
+  expect(backupBtn).toHaveFocus();
+
+  // Trigger backup download
+  fireEvent.click(backupBtn);
+  await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+  expect(clickSpy).toHaveBeenCalledTimes(1);
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:triem-ngac-backup');
+
+  // Toggle theme from popover and verify header ThemeToggle and Sun/Moon icon stay in sync
+  const headerThemeBtn = document.getElementById('header-theme') as HTMLButtonElement;
+  const initialPressed = headerThemeBtn.getAttribute('aria-pressed');
+  const themeMenuBtn = within(menu).getByRole('menuitem', { name: /Giao diện:/ });
+  const expectedInitialIcon = initialPressed === 'true' ? 'lucide-moon' : 'lucide-sun';
+  expect(themeMenuBtn.querySelector('svg')).toHaveClass(expectedInitialIcon);
+  fireEvent.click(themeMenuBtn);
+  const nextPressed = initialPressed === 'true' ? 'false' : 'true';
+  expect(headerThemeBtn.getAttribute('aria-pressed')).toBe(nextPressed);
+  const expectedNextIcon = nextPressed === 'true' ? 'lucide-moon' : 'lucide-sun';
+  expect(themeMenuBtn.querySelector('svg')).toHaveClass(expectedNextIcon);
+
+  // Escape closes and restores focus to trigger
   fireEvent.keyDown(menu, { key: 'Escape' });
   expect(screen.queryByRole('menu')).toBeNull();
   await waitFor(() => expect(trigger).toHaveFocus());
 
+  // Reopen and close via outside click
   fireEvent.click(trigger);
-  const openMenu = screen.getByRole('menu', { name: 'Tài khoản' });
-  fireEvent.click(within(openMenu).getByRole('menuitem', { name: 'Đăng xuất' }));
-  expect(within(openMenu).getByRole('menuitem', { name: 'Đang đăng xuất…' })).toBeDisabled();
-
-  await act(async () => rejectLogout(new Error('Network failed')));
-  expect(within(openMenu).getByRole('alert')).toHaveTextContent('Không thể kết nối máy chủ. Vui lòng thử lại.');
-  expect(within(openMenu).getByRole('menuitem', { name: 'Đăng xuất' })).toBeEnabled();
-
+  expect(screen.getByRole('menu', { name: 'Dữ liệu & Cài đặt' })).toBeInTheDocument();
   fireEvent.pointerDown(document.body);
   expect(screen.queryByRole('menu')).toBeNull();
-
-  fireEvent.click(trigger);
-  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 204 }));
-  fireEvent.click(within(screen.getByRole('menu', { name: 'Tài khoản' })).getByRole('menuitem', { name: 'Đăng xuất' }));
-  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-
-  fireEvent.click(trigger);
-  const guestMenu = screen.getByRole('menu', { name: 'Tài khoản' });
-  expect(guestMenu).toHaveTextContent('Chưa đăng nhập');
-  expect(within(guestMenu).getByRole('menuitem', { name: 'Đăng nhập' })).toHaveAttribute('href', '/login');
-  expect(within(guestMenu).getByRole('menuitem', { name: 'Đăng ký' })).toHaveAttribute('href', '/register');
 });
 
 it('supports arrow-key navigation in the Create popover and closes on navigation', async () => {
   setup('/');
-  await screen.findByText('An');
+  await screen.findByRole('heading', { level: 1 });
 
   const rail = document.querySelector('aside.rail') as HTMLElement;
   const createBtn = within(rail).getByRole('button', { name: 'Tạo đề' });
@@ -184,8 +222,8 @@ it('supports arrow-key navigation in the Create popover and closes on navigation
   expect(screen.queryByRole('menu')).toBeNull();
 });
 
-it('uses compact-shell on auth routes without rail or bottom-nav', async () => {
-  setup('/login');
+it('uses compact-shell on auth routes without rail or bottom-nav in multi_user mode', async () => {
+  setup('/login', { authMode: 'multi_user' });
   await screen.findByRole('heading', { name: 'Đăng nhập' });
 
   expect(document.querySelector('.compact-shell')).toBeInTheDocument();
@@ -220,7 +258,7 @@ it.each(['/banks/example', '/my-attempts', '/attempts/example', '/attempts/examp
         <App />
       </MemoryRouter>,
     );
-    if (path.startsWith('/banks') || path === '/my-attempts') await screen.findByText('An');
+    if (path.startsWith('/banks') || path === '/my-attempts') await screen.findByText('SQLite · Cục bộ');
     else await screen.findByText(/Đang tải/);
     expect(screen.queryByRole('contentinfo')).toBeNull();
     if (path.startsWith('/attempts') || path.startsWith('/s/')) {
@@ -278,7 +316,7 @@ it('slides rail highlight #040 to Create button while popover is open and return
   expect(highlight.style.transform).toBe('translateY(52px)');
 });
 
-it('slides bottom bar bubble and notch #041 to Create/Account buttons and returns on close', async () => {
+it('slides bottom bar bubble and notch #041 to Create/Settings buttons and returns on close', async () => {
   vi.stubGlobal(
     'matchMedia',
     vi.fn().mockImplementation((query: string) => ({
@@ -300,7 +338,7 @@ it('slides bottom bar bubble and notch #041 to Create/Account buttons and return
   const bubble = bottomNav.querySelector('.bottom-bubble') as HTMLElement;
   const banksLink = within(bottomNav).getByRole('link', { name: 'Kho câu hỏi' });
   const createBtn = within(bottomNav).getByRole('button', { name: 'Tạo đề' });
-  const accountBtn = within(bottomNav).getByRole('button', { name: 'Tài khoản' });
+  const settingsBtn = within(bottomNav).getByRole('button', { name: 'Cài đặt' });
 
   // Mock mobile geometry so pixel calculation + popover clearance are exercised
   const navItems = Array.from(bottomNav.querySelectorAll<HTMLElement>('a, button'));
@@ -348,17 +386,17 @@ it('slides bottom bar bubble and notch #041 to Create/Account buttons and return
   const createMenu = screen.getByRole('menu', { name: 'Tạo nội dung' });
   expect(parseFloat(createMenu.style.top) + (createMenu.offsetHeight || 180)).toBeLessThanOrEqual(667);
 
-  // Switch directly to Tài khoản -> bubble slides to center of item 4 (360px)
-  fireEvent.click(accountBtn);
-  expect(accountBtn).toHaveAttribute('aria-expanded', 'true');
+  // Switch directly to Cài đặt -> bubble slides to center of item 4 (360px)
+  fireEvent.click(settingsBtn);
+  expect(settingsBtn).toHaveAttribute('aria-expanded', 'true');
   expect(createBtn).toHaveAttribute('aria-expanded', 'false');
   expect(bottomNav).toHaveAttribute('data-menu-active', 'true');
   expect(bottomNav.style.getPropertyValue('--x')).toBe('360px');
 
   // Close with Escape -> bubble slides back to Kho câu hỏi (120px)
-  fireEvent.keyDown(screen.getByRole('menu', { name: 'Tài khoản' }), { key: 'Escape' });
+  fireEvent.keyDown(screen.getByRole('menu', { name: 'Dữ liệu & Cài đặt' }), { key: 'Escape' });
   expect(screen.queryByRole('menu')).toBeNull();
-  expect(accountBtn).toHaveAttribute('aria-expanded', 'false');
+  expect(settingsBtn).toHaveAttribute('aria-expanded', 'false');
   expect(bottomNav).not.toHaveAttribute('data-menu-active');
   expect(bottomNav.style.getPropertyValue('--x')).toBe('120px');
 });
@@ -461,7 +499,7 @@ it('transitions rail highlight #040 straight from Tạo đề to Kho câu hỏi 
   expect(highlight.style.transform).toBe('translateY(208px)');
 });
 
-it('transitions bottom bar bubble #041 straight between Tạo đề, Tài khoản, and Kho câu hỏi without bouncing back to Lịch sử', async () => {
+it('transitions bottom bar bubble #041 straight between Tạo đề, Cài đặt, and Kho câu hỏi without bouncing back to Lịch sử', async () => {
   vi.stubGlobal(
     'matchMedia',
     vi.fn().mockImplementation((query: string) => ({
@@ -483,7 +521,7 @@ it('transitions bottom bar bubble #041 straight between Tạo đề, Tài khoả
   const banksLink = within(bottomNav).getByRole('link', { name: 'Kho câu hỏi' });
   const createBtn = within(bottomNav).getByRole('button', { name: 'Tạo đề' });
   const attemptsLink = within(bottomNav).getByRole('link', { name: 'Lịch sử' });
-  const accountBtn = within(bottomNav).getByRole('button', { name: 'Tài khoản' });
+  const settingsBtn = within(bottomNav).getByRole('button', { name: 'Cài đặt' });
 
   const navItems = Array.from(bottomNav.querySelectorAll<HTMLElement>('a, button'));
   bottomNav.style.display = 'grid';
@@ -527,14 +565,14 @@ it('transitions bottom bar bubble #041 straight between Tạo đề, Tài khoả
   });
   observer.observe(bottomNav, { attributes: true, attributeFilter: ['style'] });
 
-  // pointerDown + click straight from Tạo đề to Tài khoản -> must not bounce to 280px
-  fireEvent.pointerDown(accountBtn);
+  // pointerDown + click straight from Tạo đề to Cài đặt -> must not bounce to 280px
+  fireEvent.pointerDown(settingsBtn);
   expect(screen.getByRole('menu', { name: 'Tạo nội dung' })).toBeInTheDocument();
   expect(bottomNav.style.getPropertyValue('--x')).toBe('200px');
 
-  fireEvent.click(accountBtn);
-  expect(screen.getByRole('menu', { name: 'Tài khoản' })).toBeInTheDocument();
-  expect(accountBtn).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(settingsBtn);
+  expect(screen.getByRole('menu', { name: 'Dữ liệu & Cài đặt' })).toBeInTheDocument();
+  expect(settingsBtn).toHaveAttribute('aria-expanded', 'true');
   expect(createBtn).toHaveAttribute('aria-expanded', 'false');
   expect(bottomNav.style.getPropertyValue('--x')).toBe('360px');
   expect(recordedX).not.toContain('280px');
@@ -600,7 +638,7 @@ it('renders #415 bordered breadcrumbs with home icon and expandable collapsed mi
       <App />
     </MemoryRouter>,
   );
-  await screen.findByText('An');
+  await screen.findByText('SQLite · Cục bộ');
 
   const header = document.getElementById('context-header') as HTMLElement;
   const crumbs = within(header).getByRole('navigation', { name: 'Đường dẫn' });
@@ -665,21 +703,22 @@ it('behaves as a Smart Sticky header: hides on scroll down, shows on scroll up, 
   expect(header).not.toHaveAttribute('data-hidden');
 
   // If focus is inside the header, scrolling down keeps header visible
-  const accountBtn = within(header).getByRole('button', { name: 'Mở menu tài khoản' });
-  accountBtn.focus();
+  const themeBtn = document.getElementById('header-theme') as HTMLButtonElement;
+  themeBtn.focus();
   Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 160 });
   fireEvent.scroll(window);
   expect(header).not.toHaveAttribute('data-hidden');
 
-  // If account menu is open, scrolling down keeps header visible
-  fireEvent.click(accountBtn);
-  expect(screen.getByRole('menu', { name: 'Tài khoản' })).toBeInTheDocument();
+  // If settings menu is open, scrolling down keeps header visible
+  const settingsBtn = within(rail).getByRole('button', { name: /Dữ liệu & Cài đặt/ });
+  fireEvent.click(settingsBtn);
+  expect(screen.getByRole('menu', { name: 'Dữ liệu & Cài đặt' })).toBeInTheDocument();
   Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 240 });
   fireEvent.scroll(window);
   expect(header).not.toHaveAttribute('data-hidden');
 });
 
-it('anchors bottom bar bubble #041 on Tạo đề for /import and returns cleanly when Tài khoản opens/closes', async () => {
+it('anchors bottom bar bubble #041 on Tạo đề for /import and returns cleanly when Cài đặt opens/closes', async () => {
   vi.stubGlobal(
     'matchMedia',
     vi.fn().mockImplementation((query: string) => ({
@@ -700,7 +739,7 @@ it('anchors bottom bar bubble #041 on Tạo đề for /import and returns cleanl
   const bottomNav = document.querySelector('nav.bottom-nav') as HTMLElement;
   const bubble = bottomNav.querySelector('.bottom-bubble') as HTMLElement;
   const createBtn = within(bottomNav).getByRole('button', { name: 'Tạo đề' });
-  const accountBtn = within(bottomNav).getByRole('button', { name: 'Tài khoản' });
+  const settingsBtn = within(bottomNav).getByRole('button', { name: 'Cài đặt' });
 
   expect(createBtn).toHaveAttribute('data-route-active', 'true');
   expect(bubble.style.visibility).toBe('visible');
@@ -738,30 +777,30 @@ it('anchors bottom bar bubble #041 on Tạo đề for /import and returns cleanl
   expect(bottomNav.style.getPropertyValue('--x')).toBe('200px');
   expect(bubble.style.visibility).toBe('visible');
 
-  // Open Tài khoản while on /import -> data-menu-active="true", bubble slides to Tài khoản (360px)
-  fireEvent.click(accountBtn);
-  expect(screen.getByRole('menu', { name: 'Tài khoản' })).toBeInTheDocument();
+  // Open Cài đặt while on /import -> data-menu-active="true", bubble slides to Cài đặt (360px)
+  fireEvent.click(settingsBtn);
+  expect(screen.getByRole('menu', { name: 'Dữ liệu & Cài đặt' })).toBeInTheDocument();
   expect(bottomNav).toHaveAttribute('data-menu-active', 'true');
-  expect(accountBtn).toHaveAttribute('aria-expanded', 'true');
+  expect(settingsBtn).toHaveAttribute('aria-expanded', 'true');
   expect(createBtn).toHaveAttribute('data-route-active', 'true');
   expect(createBtn).toHaveAttribute('aria-expanded', 'false');
   expect(bottomNav.style.getPropertyValue('--x')).toBe('360px');
   expect(bubble.style.visibility).toBe('visible');
 
-  // Close Tài khoản with Escape -> data-menu-active clears, bubble returns to Tạo đề (200px)
-  fireEvent.keyDown(screen.getByRole('menu', { name: 'Tài khoản' }), { key: 'Escape' });
+  // Close Cài đặt with Escape -> data-menu-active clears, bubble returns to Tạo đề (200px)
+  fireEvent.keyDown(screen.getByRole('menu', { name: 'Dữ liệu & Cài đặt' }), { key: 'Escape' });
   expect(screen.queryByRole('menu')).toBeNull();
   expect(bottomNav).not.toHaveAttribute('data-menu-active');
-  expect(accountBtn).toHaveAttribute('aria-expanded', 'false');
+  expect(settingsBtn).toHaveAttribute('aria-expanded', 'false');
   expect(createBtn).toHaveAttribute('data-route-active', 'true');
   expect(bottomNav.style.getPropertyValue('--x')).toBe('200px');
   expect(bubble.style.visibility).toBe('visible');
 
-  // Open Tài khoản and close by clicking Tài khoản again -> returns to Tạo đề (200px)
-  fireEvent.click(accountBtn);
+  // Open Cài đặt and close by clicking Cài đặt again -> returns to Tạo đề (200px)
+  fireEvent.click(settingsBtn);
   expect(bottomNav).toHaveAttribute('data-menu-active', 'true');
   expect(bottomNav.style.getPropertyValue('--x')).toBe('360px');
-  fireEvent.click(accountBtn);
+  fireEvent.click(settingsBtn);
   expect(screen.queryByRole('menu')).toBeNull();
   expect(bottomNav).not.toHaveAttribute('data-menu-active');
   expect(bottomNav.style.getPropertyValue('--x')).toBe('200px');

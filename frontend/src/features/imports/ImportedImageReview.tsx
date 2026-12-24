@@ -524,14 +524,22 @@ function CandidateCard({
                     const q = qIndex >= 0 ? questions[qIndex] : undefined;
                     const index = q?.choices.findIndex((ch) => ch.id === t.choice_id) ?? -1;
                     const qLabel = q?.source_number ?? (qIndex >= 0 ? `#${qIndex + 1}` : '?');
-                    return `Câu ${qLabel} → ${index < 0 ? 'Đề bài' : `Lựa chọn ${String.fromCharCode(65 + index)}`}`;
+                    const targetLabel =
+                      suggestion.reason === 'math_expression_explanation'
+                        ? 'Lời giải'
+                        : index < 0
+                          ? 'Đề bài'
+                          : `Lựa chọn ${String.fromCharCode(65 + index)}`;
+                    return `Câu ${qLabel} → ${targetLabel}`;
                   })
                   .join('; ') +
                 (suggestion.reason === 'math_expression_stem'
                   ? ' (công thức trong đề bài)'
                   : suggestion.reason === 'math_expression_choice'
                     ? ' (công thức trong lựa chọn)'
-                    : '')
+                    : suggestion.reason === 'math_expression_explanation'
+                      ? ' (công thức trong lời giải)'
+                      : '')
               : suggestion.reason === 'decorative'
                 ? 'Hình trang trí, có thể bỏ qua'
                 : 'Cần chọn vị trí'}

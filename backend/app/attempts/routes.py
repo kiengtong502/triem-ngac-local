@@ -1,3 +1,4 @@
+import re
 from typing import Annotated
 from uuid import UUID
 
@@ -111,6 +112,9 @@ def retry_wrong(id: UUID, request: Request, session: DB, user: OptionalUser):
     )
 
 
+INLINE_IMAGE_TOKEN_RE = re.compile(r'\[\[img:([A-Za-z0-9_-]+)(?:\|\d+)?\]\]')
+
+
 @router.get('/attempts/{id}/items/{item_id}/images/{asset_id}')
 def get_item_image(id: UUID, item_id: UUID, asset_id: UUID, request: Request, session: DB, user: OptionalUser):
     from app.exams.models import Exam
@@ -119,11 +123,15 @@ def get_item_image(id: UUID, item_id: UUID, asset_id: UUID, request: Request, se
 
     def read(db, attempt_id):
         item = service._require_item(db, attempt_id, item_id)
+        attempt = service.require(db, service.Attempt, attempt_id)
         refs = [*(item.stem_images or []), *(r for c in item.choices for r in (c.get('images') or []))]
-        if str(asset_id) not in {r['asset_id'] for r in refs}:
+        allowed_ids = {r['asset_id'] for r in refs}
+        if item.explanation and (attempt.state != 'in_progress' or item.checked_at is not None):
+            exp_text = ''.join(r.get('text', '') for r in item.explanation if isinstance(r, dict))
+            allowed_ids.update(INLINE_IMAGE_TOKEN_RE.findall(exp_text))
+        if str(asset_id) not in allowed_ids:
             service.fail(404, 'not_found', 'Image not found')
         asset = service.require(db, ImageAsset, asset_id)
-        attempt = service.require(db, service.Attempt, attempt_id)
         if asset.bank_id != service.require(db, Exam, attempt.exam_id).bank_id:
             service.fail(404, 'not_found', 'Image not found')
         return image_response(asset)

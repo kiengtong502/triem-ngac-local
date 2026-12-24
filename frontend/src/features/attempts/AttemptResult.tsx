@@ -1,13 +1,17 @@
 import { Lock, RotateCcw } from 'lucide-react';
+import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
 import QuestionImages, { attemptImageUrl } from '../../components/QuestionImages';
-import { filterNonInlineImages } from '../library/inlineImages';
+import { useOptionalAuth } from '../auth/AuthContext';
+import { buildInlineImagesFromRuns, filterNonInlineImages } from '../library/inlineImages';
 import { TextRuns } from '../library/TextRuns';
 import { isCompactChoiceGrid } from './choiceLayout';
 import { returnDestination } from './returnDestination';
+
+const TAB_EASE = [0.22, 1, 0.36, 1] as const;
 
 type AttemptResultView = components['schemas']['AttemptResultView'];
 type AttemptSessionView = components['schemas']['AttemptSessionView'];
@@ -28,6 +32,13 @@ function AttemptResultSession() {
   const { attemptId = '' } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const auth = useOptionalAuth();
+  const isLocalMode = auth?.authMode === 'local';
+  const reducedMotion = useReducedMotion();
+  const segTransition = {
+    duration: reducedMotion ? 0 : 0.22,
+    ease: TAB_EASE,
+  };
   const returnTo = returnDestination(location.state);
   const [ownerAttemptId, setOwnerAttemptId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'taker' | 'creator'>('taker');
@@ -174,33 +185,57 @@ function AttemptResultSession() {
             >
               {returnTo === '/my-attempts' ? 'Lượt làm của tôi' : 'Quay lại đề chia sẻ'}
             </Link>
-          ) : (
+          ) : isLocalMode ? (
+            <Link className={canRetryWrong ? 'btn' : 'btn btn-primary'} to="/banks">
+              Kho câu hỏi
+            </Link>
+          ) : !auth?.loading ? (
             <Link className="btn" to="/login">
               Đăng nhập
             </Link>
-          )}
+          ) : null}
         </div>
       </div>
 
       {isOwner && (
-        <nav className="bank-tabs" role="tablist" aria-label="Góc nhìn kết quả">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'taker'}
-            onClick={() => setViewMode('taker')}
-          >
-            Góc nhìn người làm
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'creator'}
-            onClick={() => setViewMode('creator')}
-          >
-            Góc nhìn người tạo đề
-          </button>
-        </nav>
+        <LayoutGroup id="attempt-result-view-tabs">
+          <nav className="bank-tabs" role="tablist" aria-label="Góc nhìn kết quả">
+            <button
+              type="button"
+              role="tab"
+              className="seg-btn"
+              aria-selected={viewMode === 'taker'}
+              onClick={() => setViewMode('taker')}
+            >
+              {viewMode === 'taker' && (
+                <motion.span
+                  layoutId="attempt-result-view-pill"
+                  className="seg-indicator seg-indicator-pill"
+                  transition={segTransition}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="seg-label">Góc nhìn người làm</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="seg-btn"
+              aria-selected={viewMode === 'creator'}
+              onClick={() => setViewMode('creator')}
+            >
+              {viewMode === 'creator' && (
+                <motion.span
+                  layoutId="attempt-result-view-pill"
+                  className="seg-indicator seg-indicator-pill"
+                  transition={segTransition}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="seg-label">Góc nhìn người tạo đề</span>
+            </button>
+          </nav>
+        </LayoutGroup>
       )}
 
       {error && (
@@ -332,7 +367,11 @@ function AttemptResultSession() {
                     <div className="attempt-explanation stack-sm">
                       <strong>Giải thích</strong>
                       <div>
-                        <TextRuns runs={item.explanation} />
+                        <TextRuns
+                          runs={item.explanation}
+                          images={buildInlineImagesFromRuns(item.explanation)}
+                          imageUrl={attemptImageUrl(result.id, item.id)}
+                        />
                       </div>
                     </div>
                   )}

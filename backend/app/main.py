@@ -29,6 +29,7 @@ from .auth.routes import router as auth_router
 from .auth.security import invalid_origin
 from .sharing.routes import router as sharing_router
 from .analytics.routes import router as analytics_router
+from .system.routes import router as system_router
 
 
 class HealthResponse(BaseModel):
@@ -136,6 +137,7 @@ def create_app(frontend_dist: Path | str | None = None) -> FastAPI:
     app.include_router(attempts_router)
     app.include_router(sharing_router)
     app.include_router(analytics_router)
+    app.include_router(system_router)
 
     dist_root = _resolve_frontend_dist(frontend_dist)
     if dist_root is not None:

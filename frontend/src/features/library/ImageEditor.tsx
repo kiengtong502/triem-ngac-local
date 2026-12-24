@@ -7,6 +7,7 @@ import {
   buildInlineImageLabels,
   DEFAULT_INLINE_IMAGE_SCALE,
   getInlineImageScale,
+  MATH_FORMULA_ALT,
   MAX_INLINE_IMAGE_SCALE,
   MIN_INLINE_IMAGE_SCALE,
 } from './inlineImages';
@@ -28,6 +29,7 @@ export default function ImageEditor({
   onPendingChange,
   validationAttempt = 0,
   iconOnly = false,
+  inlineOnly = false,
   text,
   onInsertInline,
   onScaleChange,
@@ -40,6 +42,7 @@ export default function ImageEditor({
   onPendingChange: (pending: boolean) => void;
   validationAttempt?: number;
   iconOnly?: boolean;
+  inlineOnly?: boolean;
   text?: string;
   onInsertInline?: (assetId: string) => void;
   onScaleChange?: (assetId: string, scale: number) => void;
@@ -53,7 +56,7 @@ export default function ImageEditor({
   const region = useRef<HTMLDivElement>(null);
   const active = useRef(true);
   const [expanded, setExpanded] = useState(false);
-  const invalid = images.some(image => !image.alt.trim() || image.alt.trim().length > 500);
+  const invalid = !inlineOnly && images.some(image => !image.alt.trim() || image.alt.trim().length > 500);
   const forced = invalid || status === 'pending' || status === 'error';
   const open = expanded || forced;
   const label = title.replace(/^Ảnh/, 'ảnh');
@@ -78,7 +81,13 @@ export default function ImageEditor({
     try {
       const asset = await api<Asset>(`/api/v1/banks/${bankId}/images`, { method: 'POST', body });
       if (!active.current) return;
-      onChange((previous) => [...previous, { asset_id: asset.id, alt: '' }]);
+      onChange((previous) => [
+        ...previous,
+        { asset_id: asset.id, alt: inlineOnly ? MATH_FORMULA_ALT : '' },
+      ]);
+      if (inlineOnly) {
+        onInsertInline?.(asset.id);
+      }
       setStatus('success'); file.current = null;
     } catch (err) {
       if (!active.current) return;
@@ -106,7 +115,11 @@ export default function ImageEditor({
       if (selected) void upload(selected);
     }} />
     {open && <div id={`${id}-details`} ref={region} tabIndex={-1} className="stack-sm" aria-label={title}>
-    <span className="muted-text">Dùng PNG, JPEG hoặc WebP tĩnh (tối đa 5 MiB, 20 MP). Mô tả hình ảnh, không ghi đáp án.</span>
+    <span className="muted-text">
+      {inlineOnly
+        ? 'Dùng PNG, JPEG hoặc WebP tĩnh (tối đa 5 MiB, 20 MP). Ảnh được chèn trực tiếp vào nội dung lời giải.'
+        : 'Dùng PNG, JPEG hoặc WebP tĩnh (tối đa 5 MiB, 20 MP). Mô tả hình ảnh, không ghi đáp án.'}
+    </span>
     {status === 'pending' && <span role="status">Đang tải ảnh…</span>}
     {status === 'success' && <span role="status">Đã tải ảnh</span>}
     {status === 'error' && <div role="alert" className="stack-sm"><span>{error}</span>
@@ -121,13 +134,23 @@ export default function ImageEditor({
         const canEditInline = text !== undefined && Boolean(onInsertInline) && Boolean(onScaleChange);
         return <div key={`${image.asset_id}-${index}`} className="stack-sm image-editor-item">
           <div className="row image-editor-item-header">
-            <label htmlFor={`${id}-${index}`}>Mô tả ảnh {index + 1}</label>
-            {inlineLabel && <span className="badge image-inline-badge">{inlineLabel.badge}</span>}
+            {inlineOnly ? (
+              <span className="badge image-inline-badge">
+                {inlineLabel ? inlineLabel.badge : `Ảnh ${index + 1}`}
+              </span>
+            ) : (
+              <>
+                <label htmlFor={`${id}-${index}`}>Mô tả ảnh {index + 1}</label>
+                {inlineLabel && <span className="badge image-inline-badge">{inlineLabel.badge}</span>}
+              </>
+            )}
           </div>
-          <textarea className="textarea" id={`${id}-${index}`} value={image.alt} required aria-invalid={!image.alt.trim() || image.alt.trim().length > 500} maxLength={500} onChange={(event) => {
-            const alt = event.target.value;
-            onChange((previous) => previous.map((ref, i) => i === index ? { ...ref, alt } : ref));
-          }} />
+          {!inlineOnly && (
+            <textarea className="textarea" id={`${id}-${index}`} value={image.alt} required aria-invalid={!image.alt.trim() || image.alt.trim().length > 500} maxLength={500} onChange={(event) => {
+              const alt = event.target.value;
+              onChange((previous) => previous.map((ref, i) => i === index ? { ...ref, alt } : ref));
+            }} />
+          )}
           <QuestionImages images={[image]} imageUrl={ownerImageUrl} />
           {canEditInline && (
             <div className="image-inline-controls stack-sm">
@@ -175,8 +198,12 @@ export default function ImageEditor({
             </div>
           )}
           <div className="row">
-            <button type="button" className="btn btn-sm" disabled={index === 0} aria-label={`Đưa ảnh ${index + 1} lên`} onClick={() => move(index, -1)}><ArrowUp size={18} strokeWidth={1.75} aria-hidden="true" />Lên</button>
-            <button type="button" className="btn btn-sm" disabled={index === images.length - 1} aria-label={`Đưa ảnh ${index + 1} xuống`} onClick={() => move(index, 1)}><ArrowDown size={18} strokeWidth={1.75} aria-hidden="true" />Xuống</button>
+            {!inlineOnly && (
+              <>
+                <button type="button" className="btn btn-sm" disabled={index === 0} aria-label={`Đưa ảnh ${index + 1} lên`} onClick={() => move(index, -1)}><ArrowUp size={18} strokeWidth={1.75} aria-hidden="true" />Lên</button>
+                <button type="button" className="btn btn-sm" disabled={index === images.length - 1} aria-label={`Đưa ảnh ${index + 1} xuống`} onClick={() => move(index, 1)}><ArrowDown size={18} strokeWidth={1.75} aria-hidden="true" />Xuống</button>
+              </>
+            )}
             <button type="button" className="btn btn-sm btn-danger" aria-label={`Gỡ ảnh ${index + 1}`} onClick={() => {
               onChange((previous) => previous.filter((_, i) => i !== index));
               onRemoveInline?.(image.asset_id);

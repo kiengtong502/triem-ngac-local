@@ -1,7 +1,7 @@
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -9,6 +9,8 @@ from sqlalchemy.engine import make_url
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_DIR.parent
+DEFAULT_DATABASE_URL = "sqlite:///data/triem_ngac.db"
+SUPPORTED_DB_DRIVERS = frozenset({"sqlite", "sqlite+pysqlite", "postgresql+psycopg"})
 DEFAULT_ALLOWED_ORIGINS = [
     'http://127.0.0.1:8100',
     'http://localhost:8100',
@@ -23,7 +25,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    database_url: SecretStr
+    database_url: SecretStr = SecretStr(DEFAULT_DATABASE_URL)
+    auth_mode: Literal["local", "multi_user"] = "local"
     session_secret: SecretStr = Field(min_length=32)
     cookie_secure: bool = False
     session_ttl_days: int = Field(default=14, gt=0)
@@ -74,9 +77,14 @@ class Settings(BaseSettings):
 
     @field_validator("database_url")
     @classmethod
-    def require_postgres(cls, value: SecretStr) -> SecretStr:
-        if make_url(value.get_secret_value()).drivername != "postgresql+psycopg":
-            raise ValueError("DATABASE_URL must use PostgreSQL with psycopg")
+    def validate_database_url(cls, value: SecretStr) -> SecretStr:
+        url = make_url(value.get_secret_value())
+        if url.drivername not in SUPPORTED_DB_DRIVERS:
+            raise ValueError("DATABASE_URL must use SQLite or PostgreSQL with psycopg")
+        if url.drivername in {"sqlite", "sqlite+pysqlite"} and url.database and url.database != ":memory:":
+            db_path = Path(url.database)
+            resolved = (REPO_ROOT / db_path).resolve() if not db_path.is_absolute() else db_path.resolve()
+            return SecretStr(url.set(database=resolved.as_posix()).render_as_string(hide_password=False))
         return value
 
 

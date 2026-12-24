@@ -1,13 +1,15 @@
-"""PostgreSQL queue coordinator; parsing runs in a disposable subprocess."""
+"""Database queue coordinator; parsing runs in a disposable subprocess."""
 import argparse
+from contextlib import contextmanager
 import os
+from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 from uuid import UUID
 
 from sqlalchemy import select, text, update
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -27,6 +29,82 @@ from app.library.models import Chapter, Question
 from app.library.service import import_question_group, lock_bank, require
 
 COORDINATOR_LOCK = 764923761
+_MEMORY_LOCKS: set[int] = set()
+_MEMORY_LOCKS_GUARD = threading.Lock()
+
+
+def _insert_ignore(session: Session, model, values: dict, index_elements: list[str]):
+    if session.get_bind().dialect.name == 'sqlite':
+        from sqlalchemy.dialects.sqlite import insert as dialect_insert
+    else:
+        from sqlalchemy.dialects.postgresql import insert as dialect_insert
+    return dialect_insert(model).values(**values).on_conflict_do_nothing(index_elements=index_elements)
+
+
+@contextmanager
+def advisory_lock(engine, key: int):
+    """Cross-process non-blocking advisory lock (OS file lock on SQLite, pg_try_advisory_lock on PostgreSQL)."""
+    if engine.dialect.name == 'sqlite':
+        db_path = engine.url.database
+        if not db_path or db_path == ':memory:':
+            with _MEMORY_LOCKS_GUARD:
+                if key in _MEMORY_LOCKS:
+                    yield False
+                    return
+                _MEMORY_LOCKS.add(key)
+            try:
+                yield True
+            finally:
+                with _MEMORY_LOCKS_GUARD:
+                    _MEMORY_LOCKS.discard(key)
+            return
+        db_file = Path(db_path)
+        db_file.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = db_file.parent / f'.{db_file.stem}.{key}.lock'
+        handle = open(lock_path, 'a+b')
+        try:
+            handle.seek(0)
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            try:
+                if os.name == 'nt':
+                    import msvcrt
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            handle.close()
+            try:
+                lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return
+
+    with engine.connect() as connection:
+        locked = bool(connection.scalar(text('SELECT pg_try_advisory_lock(:key)'), {'key': key}))
+        connection.commit()
+        if not locked:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            connection.execute(text('SELECT pg_advisory_unlock(:key)'), {'key': key})
+            connection.commit()
 
 
 def image_limits(settings):
@@ -183,16 +261,15 @@ def mark_stopped(job_id: UUID, code: str, message: str, interrupted: bool = Fals
 
 
 def run_job(job_id: UUID) -> ImportStatus:
-    # A dedicated connection holds the lock across commits and releases it on process death.
-    with get_engine().connect() as lock:
-        key = int.from_bytes(job_id.bytes[:8], signed=True)
-        locked = lock.scalar(text('SELECT pg_try_advisory_lock(:key)'), {'key': key})
-        lock.commit()
+    # A dedicated lock holds across commits and releases automatically on process death.
+    engine = get_engine()
+    key = int.from_bytes(job_id.bytes[:8], signed=True)
+    with advisory_lock(engine, key) as locked:
         if not locked:
-            with Session(get_engine()) as session:
+            with Session(engine) as session:
                 return status(require(session, ImportJob, job_id), session=session)
         try:
-            with Session(get_engine()) as session:
+            with Session(engine) as session:
                 job = require(session, ImportJob, job_id)
                 if job.state != 'queued':
                     return status(job, session=session)
@@ -213,10 +290,21 @@ def run_job(job_id: UUID) -> ImportStatus:
                         return
                     for block in blocks:
                         data = block.model_dump(mode='json')
-                        session.execute(insert(SourceBlock).values(bank_id=job.bank_id, document_id=document.id,
-                                        block_id=block.id, order=block.order, kind=block.kind,
-                                        runs=data['runs'], source=data['source'], cells=data['cells'])
-                                        .on_conflict_do_nothing(constraint='uq_source_block'))
+                        session.execute(_insert_ignore(
+                            session,
+                            SourceBlock,
+                            {
+                                'bank_id': job.bank_id,
+                                'document_id': document.id,
+                                'block_id': block.id,
+                                'order': block.order,
+                                'kind': block.kind,
+                                'runs': data['runs'],
+                                'source': data['source'],
+                                'cells': data['cells'],
+                            },
+                            index_elements=['document_id', 'block_id'],
+                        ))
                     job.processed_units = unit
                     session.commit()
 
@@ -262,11 +350,22 @@ def run_job(job_id: UUID) -> ImportStatus:
                     if str(entry.id) in answers:
                         continue
                     data = entry.model_dump(mode='json')
-                    session.execute(insert(AnswerEntry).values(id=entry.id, bank_id=job.bank_id,
-                                    import_job_id=job.id, document_id=document.id, chapter_hint=entry.chapter_hint,
-                                    source_number=entry.source_number, choice_label=entry.choice_label,
-                                    explanation=data['explanation'], source_refs=data['source_refs'])
-                                    .on_conflict_do_nothing(index_elements=['id']))
+                    session.execute(_insert_ignore(
+                        session,
+                        AnswerEntry,
+                        {
+                            'id': entry.id,
+                            'bank_id': job.bank_id,
+                            'import_job_id': job.id,
+                            'document_id': document.id,
+                            'chapter_hint': entry.chapter_hint,
+                            'source_number': entry.source_number,
+                            'choice_label': entry.choice_label,
+                            'explanation': data['explanation'],
+                            'source_refs': data['source_refs'],
+                        },
+                        index_elements=['id'],
+                    ))
                     answers.add(str(entry.id))
                     job.checkpoint = {**job.checkpoint, 'answers': sorted(answers)}
                     session.commit()
@@ -284,53 +383,44 @@ def run_job(job_id: UUID) -> ImportStatus:
             return mark_stopped(job_id, 'job_interrupted', 'Import was interrupted', interrupted=True)
         except Exception as exc:
             return mark_stopped(job_id, 'job_error', f'Import failed ({type(exc).__name__})')
-        finally:
-            lock.execute(text('SELECT pg_advisory_unlock(:key)'), {'key': key})
-            lock.commit()
 
 
 def worker_main(once: bool = False) -> int:
-    with get_engine().connect() as connection:
-        locked = connection.scalar(text('SELECT pg_try_advisory_lock(:key)'), {'key': COORDINATOR_LOCK})
-        connection.commit()
+    engine = get_engine()
+    with advisory_lock(engine, COORDINATOR_LOCK) as locked:
         if not locked:
             return 0
-        try:
-            # A prior coordinator/process may have died. Preserve data and require explicit retry.
-            with Session(get_engine()) as session:
-                stale = session.scalars(select(ImportJob.id).where(ImportJob.state == 'running')).all()
-            for identifier in stale:
-                key = int.from_bytes(identifier.bytes[:8], signed=True)
-                if connection.scalar(text('SELECT pg_try_advisory_lock(:key)'), {'key': key}):
+        # A prior coordinator/process may have died. Preserve data and require explicit retry.
+        with Session(engine) as session:
+            stale = session.scalars(select(ImportJob.id).where(ImportJob.state == 'running')).all()
+        for identifier in stale:
+            key = int.from_bytes(identifier.bytes[:8], signed=True)
+            with advisory_lock(engine, key) as job_locked:
+                if job_locked:
                     mark_stopped(identifier, 'worker_restarted', 'Previous import process stopped', interrupted=True)
-                    connection.execute(text('SELECT pg_advisory_unlock(:key)'), {'key': key})
-                connection.commit()
-            while True:
-                with Session(get_engine()) as session:
-                    job_id = session.scalar(select(ImportJob.id).where(ImportJob.state == 'queued')
-                                            .order_by(ImportJob.created_at, ImportJob.id).limit(1))
-                if job_id is None:
-                    if once:
-                        return 0
-                    time.sleep(1)
-                    continue
-                settings = get_settings()
-                env = dict(os.environ, DATABASE_URL=settings.database_url.get_secret_value(), DATA_DIR=str(settings.data_dir),
-                           MAX_PDF_PAGES=str(settings.max_pdf_pages))
-                try:
-                    result = subprocess.run([sys.executable, '-m', 'app.imports.worker', '--job', str(job_id)],
-                                            timeout=settings.job_timeout_seconds, env=env)
-                    if result.returncode:
-                        mark_stopped(job_id, 'job_interrupted', 'Import subprocess exited', interrupted=True)
-                except subprocess.TimeoutExpired:
-                    mark_stopped(job_id, 'job_timeout', 'Import exceeded its time limit')
-                except OSError:
-                    mark_stopped(job_id, 'worker_error', 'Could not start import subprocess')
+        while True:
+            with Session(engine) as session:
+                job_id = session.scalar(select(ImportJob.id).where(ImportJob.state == 'queued')
+                                        .order_by(ImportJob.created_at, ImportJob.id).limit(1))
+            if job_id is None:
                 if once:
                     return 0
-        finally:
-            connection.execute(text('SELECT pg_advisory_unlock(:key)'), {'key': COORDINATOR_LOCK})
-            connection.commit()
+                time.sleep(1)
+                continue
+            settings = get_settings()
+            env = dict(os.environ, DATABASE_URL=settings.database_url.get_secret_value(), DATA_DIR=str(settings.data_dir),
+                       MAX_PDF_PAGES=str(settings.max_pdf_pages))
+            try:
+                result = subprocess.run([sys.executable, '-m', 'app.imports.worker', '--job', str(job_id)],
+                                        timeout=settings.job_timeout_seconds, env=env)
+                if result.returncode:
+                    mark_stopped(job_id, 'job_interrupted', 'Import subprocess exited', interrupted=True)
+            except subprocess.TimeoutExpired:
+                mark_stopped(job_id, 'job_timeout', 'Import exceeded its time limit')
+            except OSError:
+                mark_stopped(job_id, 'worker_error', 'Could not start import subprocess')
+            if once:
+                return 0
 
 
 if __name__ == '__main__':

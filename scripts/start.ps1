@@ -135,12 +135,14 @@ if (-not $existingApiPid -and (Test-LocalPortOpen $port)) {
     exit 1
 }
 
-# Kiểm tra kết nối PostgreSQL trước khi khởi động
-Write-Host "Đang kiểm tra kết nối PostgreSQL..." -ForegroundColor Cyan
+# Kiểm tra kết nối cơ sở dữ liệu trước khi khởi động
+Write-Host "Đang kiểm tra kết nối cơ sở dữ liệu..." -ForegroundColor Cyan
 $checkScript = @"
-import os
-from sqlalchemy import create_engine, text
-engine = create_engine(os.environ['DATABASE_URL'], connect_args={'connect_timeout': 3})
+import os, sys
+from sqlalchemy import text
+sys.path.insert(0, sys.argv[1])
+from app.db import build_engine
+engine = build_engine(os.environ['DATABASE_URL'])
 try:
     with engine.connect() as conn:
         conn.execute(text('SELECT 1'))
@@ -149,13 +151,13 @@ finally:
 "@
 $prevErr = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
-$dbCheckOut = & $VenvPython -c $checkScript 2>&1
+$dbCheckOut = & $VenvPython -c $checkScript $BackendDir 2>&1
 $dbCheckCode = $LASTEXITCODE
 $ErrorActionPreference = $prevErr
 if ($dbCheckCode -ne 0) {
-    Write-Host "Không thể kết nối PostgreSQL theo DATABASE_URL trong .env." -ForegroundColor Red
+    Write-Host "Không thể kết nối cơ sở dữ liệu theo DATABASE_URL trong .env." -ForegroundColor Red
     Write-Host ($dbCheckOut -join "`n") -ForegroundColor DarkYellow
-    Write-Host "Hãy kiểm tra dịch vụ PostgreSQL đang chạy và thông tin kết nối trong .env."
+    Write-Host "Hãy kiểm tra lại DATABASE_URL trong .env và chạy setup.bat nếu chưa khởi tạo cơ sở dữ liệu."
     exit 1
 }
 

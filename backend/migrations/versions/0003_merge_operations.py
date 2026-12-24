@@ -1,7 +1,6 @@
 """Persist answer merge previews and field-level undo history."""
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
 
 revision = '0003'
 down_revision = '0002'
@@ -17,9 +16,9 @@ def upgrade() -> None:
         sa.Column('scope_chapter_id', sa.Uuid(), sa.ForeignKey('chapters.id', ondelete='SET NULL'), nullable=True),
         sa.Column('state', sa.Text(), nullable=False),
         sa.Column('preview_bank_revision', sa.Integer(), nullable=False),
-        sa.Column('preview_rows', JSONB(), nullable=False),
-        sa.Column('resolutions', JSONB(), nullable=True),
-        sa.Column('changes', JSONB(), nullable=True),
+        sa.Column('preview_rows', sa.JSON(), nullable=False),
+        sa.Column('resolutions', sa.JSON(), nullable=True),
+        sa.Column('changes', sa.JSON(), nullable=True),
         sa.Column('applied_revision', sa.Integer(), nullable=True),
         sa.Column('undone_revision', sa.Integer(), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),

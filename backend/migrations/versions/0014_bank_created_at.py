@@ -9,11 +9,13 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column(
-        'banks',
-        sa.Column('created_at', sa.DateTime(timezone=True), nullable=False, server_default=sa.text('now()')),
-    )
+    recreate = 'always' if op.get_bind().dialect.name == 'sqlite' else 'auto'
+    with op.batch_alter_table('banks', recreate=recreate) as batch_op:
+        batch_op.add_column(
+            sa.Column('created_at', sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        )
 
 
 def downgrade():
-    op.drop_column('banks', 'created_at')
+    with op.batch_alter_table('banks') as batch_op:
+        batch_op.drop_column('created_at')

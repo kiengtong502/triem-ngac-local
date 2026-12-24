@@ -183,3 +183,77 @@ def test_analytics_in_progress_is_listed_without_grading(client, session):
     filtered = analytics(client, exam, False)
     assert (filtered['total_attempts'], filtered['in_progress_attempts']) == (0, 0)
     assert filtered['attempts'] == []
+
+
+def test_analytics_returns_structured_content_and_sanitizes_inline_image_tokens(client):
+    from test_image_assets import picture
+
+    bank = setup_bank(client)
+    chapter_id = bank['chapters'][0]['id']
+    stem_formula = client.post(
+        f"/api/v1/banks/{bank['id']}/images",
+        files={'file': ('stem_formula.png', picture())},
+    ).json()
+    stem_diagram = client.post(
+        f"/api/v1/banks/{bank['id']}/images",
+        files={'file': ('stem_diagram.png', picture())},
+    ).json()
+    choice_formula = client.post(
+        f"/api/v1/banks/{bank['id']}/images",
+        files={'file': ('choice_formula.png', picture())},
+    ).json()
+
+    question = draft(chapter_id, source_number='7', explanation=[])
+    question['stem'] = [
+        {
+            'text': f"Tính A = [[img:{stem_formula['id']}|120]] theo hình [[img:{stem_diagram['id']}]]",
+            'bold': False,
+            'underline': False,
+        }
+    ]
+    question['stem_images'] = [
+        {'asset_id': stem_formula['id'], 'alt': 'Công thức toán học'},
+        {'asset_id': stem_diagram['id'], 'alt': 'Đồ thị hàm số'},
+    ]
+    question['choices'][0]['content'] = [
+        {'text': f"Kết quả [[img:{choice_formula['id']}|110]]", 'bold': False, 'underline': False}
+    ]
+    question['choices'][0]['images'] = [
+        {'asset_id': choice_formula['id'], 'alt': 'Công thức toán học'}
+    ]
+    question['correct_choice_id'] = question['choices'][0]['id']
+
+    added = add_question(client, bank, question)
+    bank = client.get(f"/api/v1/banks/{bank['id']}").json()
+    exam = publish(
+        client,
+        create(client, bank, scope_kind='whole_bank', draw_mode='fixed', settings={'mode': 'exam'}),
+    ).json()
+    attempt = start(client, exam)
+    assert answer(client, attempt, 0, added['correct_choice_id']).status_code == 200
+    assert client.post(f"/api/v1/attempts/{attempt['id']}/submit").status_code == 200
+
+    result = analytics(client, exam)
+    assert len(result['question_stats']) == 1
+    row = result['question_stats'][0]
+
+    # Preview text never exposes raw [[img:<uuid>]] tokens.
+    assert '[[img:' not in row['stem_preview']
+    assert stem_formula['id'] not in row['stem_preview']
+    assert stem_diagram['id'] not in row['stem_preview']
+    assert row['stem_preview'] == 'Tính A = [biểu thức] theo hình [ảnh]'
+
+    # Structured stem and stem_images are included for rich rendering.
+    assert row['stem'] == added['stem']
+    assert row['stem_images'] == added['stem_images']
+
+    choice_a = row['choice_distribution'][0]
+    assert '[[img:' not in choice_a['content_preview']
+    assert choice_formula['id'] not in choice_a['content_preview']
+    assert choice_a['content_preview'] == 'Kết quả [biểu thức]'
+    assert choice_a['content'] == added['choices'][0]['content']
+    assert choice_a['images'] == added['choices'][0]['images']
+
+    # Owner can fetch every referenced image via /api/v1/images/{asset_id}.
+    for asset in (stem_formula, stem_diagram, choice_formula):
+        assert client.get(f"/api/v1/images/{asset['id']}").status_code == 200

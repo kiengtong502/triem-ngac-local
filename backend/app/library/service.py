@@ -1,9 +1,10 @@
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, joinedload
 
+from app.db import acquire_write_lock, is_sqlite_session
 from app.imports.schemas import ChapterDraft, ChoiceDraft, Issue, QuestionDraft
 from .models import Bank, Chapter, Choice, Question
 from .schemas import BankDetail, BankSummary, QuestionPage
@@ -51,6 +52,7 @@ def check_revision(actual: int, expected: int):
 
 
 def lock_bank(session: Session, bank_id: UUID, expected: int | None = None) -> Bank:
+    acquire_write_lock(session)
     bank = session.scalar(select(Bank).where(Bank.id == bank_id).with_for_update().execution_options(populate_existing=True))
     if bank is None:
         fail(404, 'not_found', 'Bank not found')
@@ -64,7 +66,8 @@ def get_bank(session: Session, bank_id: UUID) -> BankDetail:
     from app.imports.schemas import SourceDocumentSummary
     bank = require(session, Bank, bank_id)
     chapters = session.scalars(select(Chapter).where(Chapter.bank_id == bank_id).order_by(Chapter.order, Chapter.id)).all()
-    count, issues = session.execute(select(func.count(Question.id), func.coalesce(func.sum(func.jsonb_array_length(Question.issues)), 0)).where(Question.bank_id == bank_id)).one()
+    array_len = func.json_array_length if is_sqlite_session(session) else func.jsonb_array_length
+    count, issues = session.execute(select(func.count(Question.id), func.coalesce(func.sum(array_len(Question.issues)), 0)).where(Question.bank_id == bank_id)).one()
     return BankDetail(id=bank.id, title=bank.title, revision=bank.revision, question_count=count, issue_count=issues,
                       created_at=bank.created_at,
                       chapters=[ChapterDraft(id=c.id, title=c.title, order=c.order) for c in chapters],
@@ -260,7 +263,16 @@ def list_questions(session: Session, bank_id: UUID, chapter_id: UUID | None, iss
     if chapter_id is not None:
         query = query.where(Question.chapter_id == chapter_id)
     if issue_code is not None:
-        query = query.where(Question.issues.contains([{'code': issue_code}]))
+        if is_sqlite_session(session):
+            query = query.where(
+                text("EXISTS (SELECT 1 FROM json_each(questions.issues) WHERE json_extract(value, '$.code') = :issue_code)")
+                .bindparams(issue_code=issue_code)
+            )
+        else:
+            query = query.where(
+                text("EXISTS (SELECT 1 FROM json_array_elements(questions.issues::json) AS elem WHERE elem->>'code' = :issue_code)")
+                .bindparams(issue_code=issue_code)
+            )
     total = session.scalar(select(func.count()).select_from(query.with_only_columns(Question.id).subquery()))
     page = (
         query.order_by(Chapter.order, Chapter.id, Question.order, Question.id)

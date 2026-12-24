@@ -100,15 +100,10 @@ def test_edited_title_survives_import(uploads):
 def test_coordinator_advisory_lock_excludes_second_worker(uploads, test_engine):
     from app.imports import worker
     job = upload(uploads).json()
-    with test_engine.connect() as connection:
-        assert connection.scalar(text('SELECT pg_try_advisory_lock(:key)'), {'key': worker.COORDINATOR_LOCK})
-        connection.commit()
-        try:
-            assert worker.worker_main(once=True) == 0
-            assert uploads.get('/api/v1/imports/' + job['id']).json()['state'] == 'queued'
-        finally:
-            connection.execute(text('SELECT pg_advisory_unlock(:key)'), {'key': worker.COORDINATOR_LOCK})
-            connection.commit()
+    with worker.advisory_lock(test_engine, worker.COORDINATOR_LOCK) as locked:
+        assert locked
+        assert worker.worker_main(once=True) == 0
+        assert uploads.get('/api/v1/imports/' + job['id']).json()['state'] == 'queued'
 
 
 def test_real_subprocess_timeout(uploads, monkeypatch):

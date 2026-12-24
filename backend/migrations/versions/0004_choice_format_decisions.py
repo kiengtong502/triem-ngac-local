@@ -1,7 +1,6 @@
 ﻿"""Persist creator decisions about choice formatting."""
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects import postgresql
 
 revision = '0004'
 down_revision = '0003'
@@ -10,9 +9,10 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column('questions', sa.Column('choice_format_decisions', postgresql.JSONB(),
-                                       nullable=False, server_default=sa.text("'{}'::jsonb")))
+    op.add_column('questions', sa.Column('choice_format_decisions', sa.JSON(),
+                                       nullable=False, server_default='{}'))
 
 
 def downgrade():
-    op.drop_column('questions', 'choice_format_decisions')
+    with op.batch_alter_table('questions') as batch_op:
+        batch_op.drop_column('choice_format_decisions')

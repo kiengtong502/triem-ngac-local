@@ -34,6 +34,9 @@ test-results/
 # Local documents, databases, and execution scratch
 backend/data/
 data/
+*.db
+*.db-wal
+*.db-shm
 uploads/
 work/
 tmp/

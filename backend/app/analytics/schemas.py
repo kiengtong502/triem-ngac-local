@@ -1,15 +1,18 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.attempts.schemas import AttemptState
+from app.imports.schemas import QuestionImageRef, TextRun
 
 
 class ChoiceDistributionItem(BaseModel):
     choice_id: UUID
     label: str
     content_preview: str
+    content: list[TextRun] = Field(default_factory=list)
+    images: list[QuestionImageRef] = Field(default_factory=list)
     is_correct: bool
     selected_count: int
 
@@ -20,6 +23,8 @@ class QuestionAnalyticsItem(BaseModel):
     chapter_title: str
     source_number: str | None
     stem_preview: str
+    stem: list[TextRun] = Field(default_factory=list)
+    stem_images: list[QuestionImageRef] = Field(default_factory=list)
     seen_count: int
     correct_count: int
     wrong_count: int

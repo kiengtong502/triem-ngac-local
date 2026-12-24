@@ -614,4 +614,58 @@ describe('ReviewWorkspace & QuestionEditor', () => {
       expect(flowTab).toHaveAttribute('aria-selected', 'false');
     });
   });
+
+  test('renders non-empty explanation inline on question cards with KaTeX + inline image and hides block when empty', async () => {
+    const expAssetId = '99999999-aaaa-bbbb-cccc-dddddddddddd';
+    const qWithExp: QuestionDraft = {
+      ...makeQuestion(),
+      id: 'q-with-exp',
+      explanation: [
+        { text: `Áp dụng [[img:${expAssetId}]] với $n \\to \\infty$.`, bold: false, underline: false },
+      ],
+    };
+    const qWithoutExp: QuestionDraft = {
+      ...makeQuestion(),
+      id: 'q-without-exp',
+      source_number: '2',
+      stem: [{ text: 'Câu hỏi chưa có lời giải', bold: false, underline: false }],
+      explanation: [{ text: '   ', bold: false, underline: false }],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+          return new Response(JSON.stringify(makeBank()), { status: 200 });
+        }
+        if (url.includes(`/api/v1/banks/${BANK_ID}/questions`)) {
+          return new Response(JSON.stringify({ items: [qWithExp, qWithoutExp], total: 2 }), {
+            status: 200,
+          });
+        }
+        return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}`]}>
+        <Routes>
+          <Route path="/banks/:bankId" element={<ReviewWorkspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const cardWithExp = (await screen.findByText(/Tính giới hạn/)).closest('article')!;
+    expect(within(cardWithExp).getByText('Lời giải:')).toBeVisible();
+    expect(cardWithExp.textContent).not.toContain('[[img:');
+    expect(cardWithExp.querySelector('.q-doc-explanation .math-inline .katex')).toBeTruthy();
+    expect(within(cardWithExp).getByAltText('Công thức toán học')).toHaveAttribute(
+      'src',
+      `/api/v1/images/${expAssetId}`,
+    );
+
+    const cardWithoutExp = screen.getByText('Câu hỏi chưa có lời giải').closest('article')!;
+    expect(within(cardWithoutExp).queryByText('Lời giải:')).not.toBeInTheDocument();
+  });
 });

@@ -10,6 +10,34 @@ from app.library.service import fail
 from .models import User, UserSession
 from .security import hash_password, hash_token, verify_password
 
+LOCAL_USER_EMAIL = 'local@triemngac.local'
+LOCAL_USER_DISPLAY_NAME = 'Cục bộ'
+
+
+def get_or_create_local_user(session: Session) -> User:
+    user = session.scalar(select(User).where(User.email == LOCAL_USER_EMAIL))
+    if user is not None:
+        return user
+    user = User(
+        email=LOCAL_USER_EMAIL,
+        display_name=LOCAL_USER_DISPLAY_NAME,
+        password_hash=hash_password(secrets.token_urlsafe(32)),
+    )
+    try:
+        with session.begin_nested():
+            session.add(user)
+            session.flush()
+        session.commit()
+        return user
+    except IntegrityError:
+        existing = session.scalar(select(User).where(User.email == LOCAL_USER_EMAIL))
+        if existing is None:
+            session.rollback()
+            existing = session.scalar(select(User).where(User.email == LOCAL_USER_EMAIL))
+        if existing is None:
+            raise
+        return existing
+
 
 def create_session(session: Session, user: User) -> str:
     token = secrets.token_urlsafe(32)

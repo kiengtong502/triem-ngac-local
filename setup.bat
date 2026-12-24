@@ -4,7 +4,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup.ps1" %*
 set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" (
     echo.
-    echo [LOI] Cai dat chua hoan tat (ma loi: %EXIT_CODE%).
+    echo [LOI] Cai dat chua hoan tat - ma loi: %EXIT_CODE%.
     pause
     exit /b %EXIT_CODE%
 )

@@ -905,7 +905,7 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
                   Mở bộ
                 </Link>
                 <Link to={`/banks/${bank.id}/exams`} className="btn" data-action="exam">
-                  Tạo đề
+                  Đề thi
                 </Link>
                 <button
                   type="button"

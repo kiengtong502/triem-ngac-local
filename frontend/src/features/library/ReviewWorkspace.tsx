@@ -42,7 +42,7 @@ import MergeReview from '../imports/MergeReview';
 import UnclassifiedPanel from '../imports/UnclassifiedPanel';
 import UndoReview from '../imports/UndoReview';
 import CleanPreview, { CHOICE_LETTERS, choiceContent } from './CleanPreview';
-import { filterNonInlineImages } from './inlineImages';
+import { buildExplanationImages, filterNonInlineImages } from './inlineImages';
 import { formatQuestionIssueBadge } from './issueLabels';
 import QuestionEditor, { type QuestionEditorSaveState } from './QuestionEditor';
 import SourcePanel from './SourcePanel';
@@ -1644,6 +1644,19 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                         );
                       })}
                     </div>
+
+                    {runsToPlainText(q.explanation).trim().length > 0 && (
+                      <div className="q-doc-explanation">
+                        <strong className="q-doc-explanation-label">Lời giải:</strong>
+                        <div className="q-doc-explanation-body">
+                          <TextRuns
+                            runs={q.explanation}
+                            images={buildExplanationImages(q.explanation, q.stem_images, q.choices)}
+                            imageUrl={ownerImageUrl}
+                          />
+                        </div>
+                      </div>
+                    )}
 
                     <div className="actions">
                       <span className="muted" style={{ fontSize: 12 }}>

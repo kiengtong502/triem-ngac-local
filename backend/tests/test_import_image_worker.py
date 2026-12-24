@@ -967,15 +967,16 @@ def test_pdf_math_line_grouping_cau1_inline_tokens_and_explanation_protection(up
     result = run_job(UUID(job['id']))
     assert result.state == 'succeeded'
     assert result.imported_count == 1
-    # Stem (1 applied) + Choice D (1 applied) + Explanation (2 pending with reason explanation_math)
-    assert result.image_counts == {'applied': 2, 'pending': 2}
+    # Stem (1 applied) + Choice D (1 applied) + Explanation (2 applied with reason math_expression_explanation)
+    assert result.image_counts == {'applied': 4}
 
     candidates = uploads.get(f"/api/v1/imports/{job['id']}/images").json()['items']
     applied = [cand for cand in candidates if cand['state'] == 'applied']
     pending = [cand for cand in candidates if cand['state'] == 'pending']
-    assert len(applied) == 2
-    assert len(pending) == 2
-    assert all(cand['suggestions'][0]['reason'] == 'explanation_math' for cand in pending)
+    assert len(applied) == 4
+    assert len(pending) == 0
+    exp_cands = [cand for cand in applied if cand['suggestions'][0]['reason'] == 'math_expression_explanation']
+    assert len(exp_cands) == 2
 
     # Assert tight bboxes: stem includes `A =` and NONE of the 4 cropped math bboxes swallow Vietnamese prose, comma before prose, or labels.
     with pdfplumber.open(path) as pdf:
@@ -1025,6 +1026,18 @@ def test_pdf_math_line_grouping_cau1_inline_tokens_and_explanation_protection(up
     d_text = ''.join(r['text'] for r in c_d['content']).strip()
     assert d_text == f'[[img:{d_asset_id}]]'
     assert d_text.replace(f'[[img:{d_asset_id}]]', '').strip() == ''
+
+    # 3b. Explanation has BOTH cropped formula inline tokens, and NEITHER explanation asset leaked into stem or choices.
+    exp_asset_ids = [cand['asset_id'] for cand in exp_cands]
+    assert all(cand['applied_targets'] == [{'question_id': q['id'], 'choice_id': None, 'field': 'explanation'}] for cand in exp_cands)
+    exp_text = ''.join(r['text'] for r in q['explanation'])
+    assert exp_text == f'Với x > 1 ta có [[img:{exp_asset_ids[0]}]] và [[img:{exp_asset_ids[1]}]], suy ra A = 3x + 1.'
+    for exp_aid in exp_asset_ids:
+        assert exp_aid not in {img['asset_id'] for img in q['stem_images']}
+        assert exp_aid not in stem_text
+        for ch in q['choices']:
+            assert exp_aid not in {img['asset_id'] for img in ch['images']}
+            assert exp_aid not in ''.join(r['text'] for r in ch['content'])
 
     # 4. Answer is A, no pdf_complex_math_suspected issue remains, and exam validation passes cleanly.
     assert q['correct_choice_id'] == c_a['id']
@@ -1331,3 +1344,207 @@ def test_pdf_math_cau5_system_of_equations_single_inline_image(uploads, session,
     report = validate_exam_scope(session, exam)
     assert report.valid is True
     assert not any(i.code == 'unresolved_issue' for i in report.blocking_issues)
+
+
+def test_pdf_explanation_math_isolation_across_questions_and_attempt_image_serving(uploads, session, tmp_path):
+    from reportlab.pdfgen import canvas
+    from app.imports.worker import run_job
+
+    font = _ensure_worker_math_font()
+    path = tmp_path / 'two-questions-explanation-math.pdf'
+    c = canvas.Canvas(str(path), pagesize=(600, 800), invariant=1)
+    c.setStrokeColorRGB(0, 0, 0)
+    c.setFillColorRGB(0, 0, 0)
+
+    def draw_fraction(x: float, baseline_y: float, num: str, den: str) -> float:
+        c.setFont(font, 10)
+        c.drawString(x + 2, baseline_y + 9, num)
+        c.line(x, baseline_y + 4.5, x + 36, baseline_y + 4.5)
+        c.drawString(x + 4, baseline_y - 7, den)
+        return x + 36
+
+    # Câu 1: plain stem + plain choices, complex fraction ONLY in Lời giải
+    c.setFont(font, 12)
+    c.drawString(40, 740, 'Câu 1. Giá trị của biểu thức thứ nhất là bao nhiêu?')
+    c.drawString(40, 718, 'A. 2')
+    c.drawString(120, 718, 'B. 3')
+    c.drawString(200, 718, 'C. 4')
+    c.drawString(280, 718, 'D. 5')
+    c.drawString(40, 696, 'Đáp án: A')
+    c.drawString(40, 668, 'Lời giải: Ta biến đổi')
+    f1_end = draw_fraction(156, 668, 'x + 2', 'x - 1')
+    c.setFont(font, 12)
+    c.drawString(f1_end + 6, 668, '= 2 nên chọn A.')
+
+    # Câu 2: plain stem + plain choices, different complex fraction ONLY in Lời giải
+    c.setFont(font, 12)
+    c.drawString(40, 600, 'Câu 2. Giá trị của biểu thức thứ hai là bao nhiêu?')
+    c.drawString(40, 578, 'A. 6')
+    c.drawString(120, 578, 'B. 7')
+    c.drawString(200, 578, 'C. 8')
+    c.drawString(280, 578, 'D. 9')
+    c.drawString(40, 556, 'Đáp án: B')
+    c.drawString(40, 528, 'Lời giải: Áp dụng')
+    f2_end = draw_fraction(146, 528, 'y + 5', 'y - 3')
+    c.setFont(font, 12)
+    c.drawString(f2_end + 6, 528, '= 7 nên chọn B.')
+    c.save()
+
+    response = uploads.post(
+        '/api/v1/imports',
+        files={'file': (path.name, path.read_bytes())},
+        data={'request_id': str(uuid4()), 'role': 'questions'},
+    )
+    assert response.status_code == 202
+    job = response.json()
+    result = run_job(UUID(job['id']))
+    assert result.state == 'succeeded'
+    assert result.imported_count == 2
+    assert result.image_counts == {'applied': 2}
+
+    candidates = uploads.get(f"/api/v1/imports/{job['id']}/images").json()['items']
+    assert len(candidates) == 2
+    assert all(cand['state'] == 'applied' for cand in candidates)
+    assert all(cand['suggestions'][0]['reason'] == 'math_expression_explanation' for cand in candidates)
+
+    qs = uploads.get(f"/api/v1/banks/{job['bank_id']}/questions").json()['items']
+    assert len(qs) == 2
+    q1, q2 = qs[0], qs[1]
+
+    by_q = {cand['applied_targets'][0]['question_id']: cand for cand in candidates}
+    assert set(by_q.keys()) == {q1['id'], q2['id']}
+    a1 = by_q[q1['id']]['asset_id']
+    a2 = by_q[q2['id']]['asset_id']
+    assert a1 != a2
+
+    # (a) Each explanation contains ONLY its own inline math image token.
+    exp1 = ''.join(r['text'] for r in q1['explanation'])
+    exp2 = ''.join(r['text'] for r in q2['explanation'])
+    assert exp1 == f'Ta biến đổi [[img:{a1}]] nên chọn A.'
+    assert exp2 == f'Áp dụng [[img:{a2}]] nên chọn B.'
+    assert a2 not in exp1
+    assert a1 not in exp2
+
+    # (b) Explanation formulas NEVER leak into stem, stem_images, choices content, or choices images.
+    for q in (q1, q2):
+        assert q['stem_images'] == []
+        stem_text = ''.join(r['text'] for r in q['stem'])
+        assert '[[img:' not in stem_text
+        for ch in q['choices']:
+            assert ch['images'] == []
+            assert '[[img:' not in ''.join(r['text'] for r in ch['content'])
+
+    # (c) Attempt image endpoint blocks explanation images while in-progress unchecked, and serves them after submit.
+    created_exam = uploads.post(
+        f"/api/v1/banks/{job['bank_id']}/exams",
+        json={
+            'title': 'Đề kiểm tra công thức lời giải',
+            'scope_kind': 'whole_bank',
+            'draw_mode': 'fixed',
+            'settings': {
+                'mode': 'exam',
+                'show_score': True,
+                'show_correct_answers': True,
+                'show_explanation': True,
+            },
+        },
+    )
+    assert created_exam.status_code == 201, created_exam.text
+    exam_data = created_exam.json()
+    pub = uploads.post(f"/api/v1/exams/{exam_data['id']}/publish", json={'revision': exam_data['revision']})
+    assert pub.status_code == 200, pub.text
+    started = uploads.post(f"/api/v1/exams/{exam_data['id']}/attempts")
+    assert started.status_code == 200, started.text
+    attempt_data = started.json()
+    q1_item = next(it for it in attempt_data['items'] if 'thứ nhất' in ''.join(r['text'] for r in it['stem']))
+    blocked_img = uploads.get(f"/api/v1/attempts/{attempt_data['id']}/items/{q1_item['id']}/images/{a1}")
+    assert blocked_img.status_code == 404
+    submitted = uploads.post(f"/api/v1/attempts/{attempt_data['id']}/submit")
+    assert submitted.status_code == 200, submitted.text
+    served_img = uploads.get(f"/api/v1/attempts/{attempt_data['id']}/items/{q1_item['id']}/images/{a1}")
+    assert served_img.status_code == 200
+    assert served_img.headers['content-type'] == 'image/png'
+    wrong_item_img = uploads.get(f"/api/v1/attempts/{attempt_data['id']}/items/{q1_item['id']}/images/{a2}")
+    assert wrong_item_img.status_code == 404
+
+
+def test_association_explanation_math_never_leaks_to_stem_or_choices():
+    from app.imports.images.association import suggest_image_targets
+    from app.imports.images.types import ExtractedImage, ImageExtractionResult, ImageLocator
+    from app.imports.schemas import (
+        ChapterDraft, ChoiceDraft, ExtractedDocument, ParsedDocument,
+        QuestionDraft, SourceBlock, SourceRef, TextRun,
+    )
+
+    doc_id = uuid4()
+    ch_id = uuid4()
+    q1_id, q2_id = uuid4(), uuid4()
+    c1_id, c2_id = uuid4(), uuid4()
+
+    def mk_block(bid: str, order: int, text: str, bbox: tuple[float, float, float, float]) -> SourceBlock:
+        return SourceBlock(
+            id=bid,
+            order=order,
+            kind='paragraph',
+            runs=[TextRun(text=text)],
+            source=SourceRef(document_id=doc_id, block_ids=[bid], page=1, bbox=bbox),
+        )
+
+    blocks = [
+        mk_block('b1', 0, 'Câu 1. Đề bài 1', (40, 40, 400, 60)),
+        mk_block('b2', 1, 'A. Đáp án 1', (40, 70, 200, 90)),
+        mk_block('b3', 2, 'Lời giải: x/y = 1', (40, 100, 300, 120)),
+        mk_block('b4', 3, 'Câu 2. Đề bài 2', (40, 160, 400, 180)),
+        mk_block('b5', 4, 'A. Đáp án 2', (40, 190, 200, 210)),
+        mk_block('b6', 5, 'Lời giải: a/b = 2', (40, 220, 300, 240)),
+        mk_block('b7', 6, 'Lời giải: Câu không có đề', (40, 280, 300, 300)),
+    ]
+    document = ExtractedDocument(
+        document_id=doc_id,
+        suggested_title='Test',
+        anchors=[{'kind': 'pdf_page', 'page': 1, 'width': 600, 'height': 800}],
+        blocks=blocks,
+        warnings=[],
+    )
+    q1 = QuestionDraft(
+        id=q1_id, chapter_id=ch_id, source_number='1',
+        stem=[TextRun(text='Đề bài 1')],
+        choices=[ChoiceDraft(id=c1_id, content=[TextRun(text='Đáp án 1')], source_refs=[blocks[1].source])],
+        explanation=[TextRun(text='x/y = 1')],
+        source_refs=[blocks[0].source, blocks[1].source, blocks[2].source],
+    )
+    q2 = QuestionDraft(
+        id=q2_id, chapter_id=ch_id, source_number='2',
+        stem=[TextRun(text='Đề bài 2')],
+        choices=[ChoiceDraft(id=c2_id, content=[TextRun(text='Đáp án 2')], source_refs=[blocks[4].source])],
+        explanation=[TextRun(text='a/b = 2')],
+        source_refs=[blocks[3].source, blocks[4].source, blocks[5].source],
+    )
+    parsed = ParsedDocument(
+        title='Test',
+        chapters=[ChapterDraft(id=ch_id, title='Chương 1', order=0)],
+        questions=[q1, q2],
+        answer_entries=[],
+        unclassified=[blocks[6]],
+        issues=[],
+    )
+
+    occurrences = [
+        ExtractedImage(ImageLocator('p1:math:0', 'pdf', block_ids=('b3',), part='math_expression', page=1, bbox=(100, 102, 160, 118))),
+        ExtractedImage(ImageLocator('p1:math:1', 'pdf', block_ids=('b6',), part='math_expression', page=1, bbox=(100, 222, 160, 238))),
+        ExtractedImage(ImageLocator('p1:math:2', 'pdf', block_ids=('b3',), part='math_expression', page=1, bbox=(100, 82, 160, 112))),
+        ExtractedImage(ImageLocator('p1:math:3', 'pdf', block_ids=('b1', 'b3'), part='math_expression', page=1, bbox=(100, 102, 160, 118))),
+    ]
+    suggestions = {s.source_key: s for s in suggest_image_targets(document, parsed, ImageExtractionResult(occurrences=occurrences))}
+
+    assert suggestions['p1:math:0'].reason == 'math_expression_explanation'
+    assert [(t.question_id, t.choice_id) for t in suggestions['p1:math:0'].targets] == [(q1_id, None)]
+
+    assert suggestions['p1:math:1'].reason == 'math_expression_explanation'
+    assert [(t.question_id, t.choice_id) for t in suggestions['p1:math:1'].targets] == [(q2_id, None)]
+
+    assert suggestions['p1:math:2'].reason == 'explanation_math'
+    assert suggestions['p1:math:2'].targets == []
+
+    assert suggestions['p1:math:3'].reason == 'explanation_math'
+    assert suggestions['p1:math:3'].targets == []

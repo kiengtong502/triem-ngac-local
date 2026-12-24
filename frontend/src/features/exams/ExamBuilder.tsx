@@ -1,14 +1,17 @@
 import { BarChart3, ListChecks, Play, Save, Send } from 'lucide-react';
+import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
 import AccordionSection from '../../components/AccordionSection';
 import Select from '../../components/Select';
+import { useOptionalAuth } from '../auth/AuthContext';
 import AttemptHistory from '../attempts/AttemptHistory';
 import DrawProgress, { RESTART_CONFIRMATION } from '../attempts/DrawProgress';
-import SharePanel from '../sharing/SharePanel';
 import ExamValidationPanel, { type ValidationReportDisplay } from './ExamValidationPanel';
+
+const TAB_EASE = [0.22, 1, 0.36, 1] as const;
 
 type AttemptSessionView = components['schemas']['AttemptSessionView'];
 type BankDetail = components['schemas']['BankDetail'];
@@ -23,7 +26,7 @@ type NonRepeatingProgress = components['schemas']['NonRepeatingProgress'];
 type UpdateExamRequest = components['schemas']['UpdateExamRequest'];
 
 type AllocationMode = 'count' | 'percentage';
-type ExamTab = 'config' | 'share' | 'history';
+type ExamTab = 'config' | 'history';
 type ExamPreset = 'practice' | 'exam';
 
 const DEFAULT_SETTINGS: ExamSettings = {
@@ -213,6 +216,13 @@ export default function ExamBuilder({
 }) {
   const params = useParams();
   const navigate = useNavigate();
+  const auth = useOptionalAuth();
+  const isLocalMode = auth?.authMode === 'local';
+  const reducedMotion = useReducedMotion();
+  const segTransition = {
+    duration: reducedMotion ? 0 : 0.22,
+    ease: TAB_EASE,
+  };
   const examId = propBankId ? undefined : (propExamId ?? params.examId);
   const isCreateMode = !examId;
 
@@ -723,7 +733,6 @@ export default function ExamBuilder({
   const lockActions = saving || validating || publishing;
   const tabs: { id: ExamTab; label: string }[] = [
     { id: 'config', label: 'Cấu hình đề' },
-    { id: 'share', label: 'Chia sẻ link' },
     { id: 'history', label: 'Lịch sử & Thống kê' },
   ];
 
@@ -944,7 +953,7 @@ export default function ExamBuilder({
             </div>
           )}
 
-          <div className="exam-form-grid">
+          <div className={isLocalMode ? 'exam-form-grid exam-form-grid-3' : 'exam-form-grid'}>
             <div className="field">
               <label htmlFor="exam-mode">Chế độ làm bài</label>
               <Select
@@ -964,25 +973,27 @@ export default function ExamBuilder({
               />
             </div>
 
-            <div className="field">
-              <label htmlFor="exam-access-mode">Quyền truy cập</label>
-              <Select
-                id="exam-access-mode"
-                className="select"
-                value={settings.access_mode}
-                onChange={(value) =>
-                  setSettings((previous) => ({
-                    ...previous,
-                    access_mode: value as ExamSettings['access_mode'],
-                  }))
-                }
-                options={[
-                  { value: 'login_required', label: 'Yêu cầu đăng nhập' },
-                  { value: 'name_required', label: 'Yêu cầu nhập tên' },
-                  { value: 'anonymous', label: 'Ẩn danh' },
-                ]}
-              />
-            </div>
+            {!isLocalMode && (
+              <div className="field">
+                <label htmlFor="exam-access-mode">Quyền truy cập</label>
+                <Select
+                  id="exam-access-mode"
+                  className="select"
+                  value={settings.access_mode}
+                  onChange={(value) =>
+                    setSettings((previous) => ({
+                      ...previous,
+                      access_mode: value as ExamSettings['access_mode'],
+                    }))
+                  }
+                  options={[
+                    { value: 'login_required', label: 'Yêu cầu đăng nhập' },
+                    { value: 'name_required', label: 'Yêu cầu nhập tên' },
+                    { value: 'anonymous', label: 'Ẩn danh' },
+                  ]}
+                />
+              </div>
+            )}
 
             <div className="field">
               <label htmlFor="exam-max-attempts">Giới hạn số lượt</label>
@@ -1237,22 +1248,32 @@ export default function ExamBuilder({
       )}
 
       {exam && (
-        <nav className="bank-tabs" role="tablist" aria-label="Các phần của đề">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              id={`exam-tab-${t.id}`}
-              type="button"
-              role="tab"
-              aria-selected={examTab === t.id}
-              aria-controls={`exam-panel-${t.id}`}
-              onClick={() => setExamTab(t.id)}
-            >
-              {t.label}
-            </button>
-          ))}
-          <Link to={`/exams/${exam.id}/analytics`}>Phân tích</Link>
-        </nav>
+        <LayoutGroup id="exam-builder-tabs">
+          <nav className="bank-tabs" role="tablist" aria-label="Các phần của đề">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                id={`exam-tab-${t.id}`}
+                type="button"
+                role="tab"
+                className="seg-btn"
+                aria-selected={examTab === t.id}
+                aria-controls={`exam-panel-${t.id}`}
+                onClick={() => setExamTab(t.id)}
+              >
+                {examTab === t.id && (
+                  <motion.span
+                    layoutId="exam-builder-tab-pill"
+                    className="seg-indicator seg-indicator-pill"
+                    transition={segTransition}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="seg-label">{t.label}</span>
+              </button>
+            ))}
+          </nav>
+        </LayoutGroup>
       )}
 
       <div
@@ -1268,25 +1289,6 @@ export default function ExamBuilder({
           <ExamValidationPanel bankId={effectiveBankId} report={validationReport} />
         )}
       </div>
-
-      {exam && examTab === 'share' && (
-        <div
-          id="exam-panel-share"
-          role="tabpanel"
-          aria-labelledby="exam-tab-share"
-          className="stack"
-        >
-          {exam.status === 'published' && exam.published_version != null ? (
-            <SharePanel examId={exam.id} />
-          ) : (
-            <div className="surface stack-sm">
-              <p className="muted" style={{ margin: 0 }}>
-                Công bố đề để chia sẻ link.
-              </p>
-            </div>
-          )}
-        </div>
-      )}
 
       {exam && examTab === 'history' && (
         <div

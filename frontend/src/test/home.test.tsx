@@ -30,12 +30,12 @@ it.each(['pending', 'rejected'])('renders public content while dependencies are 
   );
 
   expect(
-    await screen.findByRole('heading', { name: 'Biến đề thi thành kho câu hỏi sạch.' }),
+    await screen.findByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sạch.' }),
   ).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Bắt đầu từ tài liệu' })).toHaveAttribute('href', '/import');
   expect(screen.getByRole('heading', { name: 'Làm gì được với Triếm Ngặc' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Một luồng xử lý từ tài liệu đến bài tự ôn' })).not.toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: 'Chuẩn bị tài liệu để dễ rà hơn' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Chuẩn bị file trắc nghiệm để dễ rà hơn' })).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Câu hỏi thường gặp' })).toBeInTheDocument();
   const footer = screen.getByRole('contentinfo');
   expect(footer).toBeInTheDocument();
@@ -91,16 +91,39 @@ it('opens FAQ on hover, closes on leave, and supports click and arrow-key naviga
   expect(lastQuestion).toHaveFocus();
   fireEvent.keyDown(lastQuestion, { key: 'Home' });
   expect(firstQuestion).toHaveFocus();
+
+  const latexQuestion = screen.getByRole('button', { name: 'Gõ công thức toán LaTeX thế nào?' });
+  fireEvent.click(latexQuestion);
+  expect(latexQuestion).toHaveAttribute('aria-expanded', 'true');
+  const latexPanel = document.getElementById(latexQuestion.getAttribute('aria-controls')!) as HTMLElement;
+  expect(latexPanel.textContent).toContain('$...$');
+  expect(latexPanel.textContent).toContain('$$...$$');
+  expect(latexPanel.textContent).toContain('$\\frac{a}{b}$');
 });
 
-it('keeps the homepage public and updates account popover after logout', async () => {
+it('keeps the homepage public and opens Data & Settings popover from the rail', async () => {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (path: string) =>
-      path.endsWith('/logout')
-        ? new Response(null, { status: 204 })
-        : new Response(JSON.stringify({ id: 'u', display_name: 'An', email: 'an@example.test' })),
-    ),
+    vi.fn(async (path: string) => {
+      if (path.endsWith('/system/storage')) {
+        return new Response(
+          JSON.stringify({
+            auth_mode: 'local',
+            database_dialect: 'sqlite',
+            database_file_name: 'triem_ngac.db',
+            database_size_bytes: 32768,
+            banks_count: 2,
+            questions_count: 15,
+            exams_count: 1,
+            attempts_count: 4,
+            status: 'ok',
+          }),
+        );
+      }
+      return new Response(
+        JSON.stringify({ id: 'local-u', display_name: 'Cục bộ', email: 'local@triemngac.local' }),
+      );
+    }),
   );
   render(
     <MemoryRouter>
@@ -110,20 +133,16 @@ it('keeps the homepage public and updates account popover after logout', async (
 
   const rail = document.querySelector('aside.rail') as HTMLElement;
   expect(await within(rail).findByRole('link', { name: 'Kho câu hỏi' })).toHaveAttribute('href', '/banks');
-  expect(within(rail).getByText('An')).toBeInTheDocument();
+  expect(within(rail).getByText('SQLite · Cục bộ')).toBeInTheDocument();
 
-  const header = document.getElementById('context-header') as HTMLElement;
-  const accountBtn = within(header).getByRole('button', { name: 'Mở menu tài khoản' });
-  fireEvent.click(accountBtn);
-  fireEvent.click(within(screen.getByRole('menu', { name: 'Tài khoản' })).getByRole('menuitem', { name: 'Đăng xuất' }));
-
-  await waitFor(() => expect(within(rail).getByText('Khách')).toBeInTheDocument());
-  fireEvent.click(accountBtn);
-  const guestMenu = screen.getByRole('menu', { name: 'Tài khoản' });
-  expect(within(guestMenu).getByRole('menuitem', { name: 'Đăng nhập' })).toHaveAttribute('href', '/login');
-  expect(within(guestMenu).getByRole('menuitem', { name: 'Đăng ký' })).toHaveAttribute('href', '/register');
+  const settingsBtn = within(rail).getByRole('button', { name: /Dữ liệu & Cài đặt/ });
+  fireEvent.click(settingsBtn);
+  const settingsMenu = screen.getByRole('menu', { name: 'Dữ liệu & Cài đặt' });
+  expect(await within(settingsMenu).findByText('32,0 KB')).toBeInTheDocument();
+  expect(within(settingsMenu).getByRole('menuitem', { name: /Tải bản sao dữ liệu/ })).toBeInTheDocument();
+  expect(within(settingsMenu).getByRole('menuitem', { name: /Giao diện:/ })).toBeInTheDocument();
   expect(
-    screen.getByRole('heading', { name: 'Biến đề thi thành kho câu hỏi sạch.' }),
+    screen.getByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sạch.' }),
   ).toBeInTheDocument();
 });
 
@@ -135,7 +154,7 @@ it('switches interactive hero demo tabs and evaluates quiz choices', async () =>
     </MemoryRouter>,
   );
 
-  await screen.findByRole('heading', { name: 'Biến đề thi thành kho câu hỏi sạch.' });
+  await screen.findByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sạch.' });
   const rawTab = screen.getByRole('tab', { name: 'Đề gốc' });
   const cleanTab = screen.getByRole('tab', { name: 'Đã tách' });
   const quizTab = screen.getByRole('tab', { name: 'Làm thử' });
@@ -194,7 +213,7 @@ it('navigates between home and /banks without unmounting rail or flashing Health
   expect(initialBottomNav).toBeInTheDocument();
 
   fireEvent.click(within(initialRail as HTMLElement).getByRole('link', { name: 'Trang chủ' }));
-  await screen.findByRole('heading', { name: 'Biến đề thi thành kho câu hỏi sạch.' });
+  await screen.findByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sạch.' });
   expect(screen.getByRole('contentinfo')).toBeInTheDocument();
   expect(document.querySelector('aside.rail')).toBe(initialRail);
   expect(document.querySelector('nav.bottom-nav')).toBe(initialBottomNav);

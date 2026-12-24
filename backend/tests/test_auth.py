@@ -20,7 +20,7 @@ def test_public_session_secret_values_are_rejected(value):
     from app.config import Settings
 
     with pytest.raises(ValidationError) as error:
-        Settings(database_url='postgresql+psycopg://localhost/triem_ngac_test', session_secret=value)
+        Settings(database_url='sqlite:///data/triem_ngac_test.db', session_secret=value)
     assert [item['loc'] for item in error.value.errors()] == [('session_secret',)]
 
 
@@ -29,7 +29,7 @@ def test_private_generated_session_secret_is_accepted():
     from app.config import Settings
 
     secret = token_urlsafe(32)
-    settings = Settings(database_url='postgresql+psycopg://localhost/triem_ngac_test', session_secret=secret)
+    settings = Settings(database_url='sqlite:///data/triem_ngac_test.db', session_secret=secret)
     assert settings.session_secret.get_secret_value() == secret
 
 

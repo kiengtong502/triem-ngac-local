@@ -1,11 +1,10 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Text, func
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import JSON, ForeignKey, Integer, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db import Base
+from app.db import Base, UTCDateTime, utc_now
 
 
 class Bank(Base):
@@ -14,7 +13,7 @@ class Bank(Base):
     owner_id: Mapped[UUID] = mapped_column(ForeignKey('users.id'), index=True)
     title: Mapped[str] = mapped_column(Text)
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default='1')
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, server_default=func.now(), nullable=False)
 
 
 class Chapter(Base):
@@ -33,13 +32,13 @@ class Question(Base):
     chapter_id: Mapped[UUID] = mapped_column(ForeignKey('chapters.id'), index=True)
     order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
     source_number: Mapped[str | None] = mapped_column(Text)
-    stem_images: Mapped[list] = mapped_column(JSONB, default=list, server_default='[]')
-    stem: Mapped[list] = mapped_column(JSONB)
-    explanation: Mapped[list] = mapped_column(JSONB)
-    source_refs: Mapped[list] = mapped_column(JSONB)
-    answer_evidence: Mapped[list] = mapped_column(JSONB)
-    issues: Mapped[list] = mapped_column(JSONB)
-    choice_format_decisions: Mapped[dict] = mapped_column(JSONB, default=dict, server_default='{}')
+    stem_images: Mapped[list] = mapped_column(JSON, default=list, server_default='[]')
+    stem: Mapped[list] = mapped_column(JSON)
+    explanation: Mapped[list] = mapped_column(JSON)
+    source_refs: Mapped[list] = mapped_column(JSON)
+    answer_evidence: Mapped[list] = mapped_column(JSON)
+    issues: Mapped[list] = mapped_column(JSON)
+    choice_format_decisions: Mapped[dict] = mapped_column(JSON, default=dict, server_default='{}')
     correct_choice_id: Mapped[UUID | None]
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default='1')
     choices: Mapped[list['Choice']] = relationship(
@@ -52,9 +51,9 @@ class Choice(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True)
     question_id: Mapped[UUID] = mapped_column(ForeignKey('questions.id', ondelete='CASCADE'), index=True)
     order: Mapped[int] = mapped_column(Integer)
-    images: Mapped[list] = mapped_column(JSONB, default=list, server_default='[]')
-    content: Mapped[list] = mapped_column(JSONB)
-    source_refs: Mapped[list] = mapped_column(JSONB)
+    images: Mapped[list] = mapped_column(JSON, default=list, server_default='[]')
+    content: Mapped[list] = mapped_column(JSON)
+    source_refs: Mapped[list] = mapped_column(JSON)
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default='1')
 
 
@@ -68,4 +67,4 @@ class ImageAsset(Base):
     height: Mapped[int] = mapped_column(Integer)
     size_bytes: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, server_default=func.now())

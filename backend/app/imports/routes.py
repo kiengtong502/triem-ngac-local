@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import CurrentUser
-from app.db import get_session
+from app.db import acquire_write_lock, get_session, is_sqlite_session
 from app.imports.models import AnswerEntry, ImportJob, MergeOperation, SourceBlock, SourceDocument
 from app.imports.readers.pdf import render_pdf_page
 from app.imports.schemas import (ImportStatus, RetryImport, SourceBlockPage, MergePreview, MergePreviewRequest,
@@ -105,10 +105,19 @@ def fingerprint(payload: dict) -> str:
 
 def existing_request(session: Session, request_id: str, payload: str, owner_id: UUID) -> ImportJob | None:
     # Serialize both primary IDs and aliases, including concurrent requests without a bank.
-    key = int.from_bytes(sha256(request_id.encode()).digest()[:8], signed=True)
-    session.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': key})
+    if is_sqlite_session(session):
+        acquire_write_lock(session)
+        alias_match = text(
+            "EXISTS (SELECT 1 FROM json_each(import_jobs.request_aliases) WHERE key = :request_id)"
+        ).bindparams(request_id=request_id)
+    else:
+        key = int.from_bytes(sha256(request_id.encode()).digest()[:8], signed=True)
+        session.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': key})
+        alias_match = text(
+            "EXISTS (SELECT 1 FROM json_each(import_jobs.request_aliases::json) WHERE key = :request_id)"
+        ).bindparams(request_id=request_id)
     job = session.scalar(select(ImportJob).where(or_(ImportJob.request_id == request_id,
-                         ImportJob.request_aliases.has_key(request_id))).execution_options(populate_existing=True))
+                         alias_match)).execution_options(populate_existing=True))
     if job is not None:
         require_owned_bank(session, job.bank_id, owner_id)
         previous = job.payload_fingerprint if job.request_id == request_id else job.request_aliases[request_id]

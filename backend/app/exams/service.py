@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.db import acquire_write_lock
 from app.library.models import Bank, Chapter
 from app.attempts.models import Attempt
 from app.library.preview import build_clean_preview
@@ -85,6 +86,7 @@ def create_exam(session: Session, bank_id: UUID, payload: CreateExamRequest) -> 
 
 
 def _lock_exam(session: Session, exam_id: UUID) -> Exam:
+    acquire_write_lock(session)
     exam = session.scalar(select(Exam).where(Exam.id == exam_id).with_for_update()
                           .execution_options(populate_existing=True))
     if exam is None:

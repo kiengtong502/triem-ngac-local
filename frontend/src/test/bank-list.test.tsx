@@ -66,6 +66,8 @@ test('delete disables confirmation while pending, retains the card on failure an
   );
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('Try again');
   expect(within(card).getByRole('link', { name: 'Mở bộ' })).toBeInTheDocument();
+  expect(within(card).getByRole('link', { name: 'Đề thi' })).toHaveAttribute('href', `/banks/${target.id}/exams`);
+  expect(within(card).queryByRole('link', { name: 'Tạo đề' })).not.toBeInTheDocument();
 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận xóa' }));
   finishDelete(new Response(null, { status: 204 }));

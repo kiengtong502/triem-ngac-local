@@ -3,10 +3,10 @@ import { useEffect, useState, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 
 export const THEME_STORAGE_KEY = 'triem-ngac-theme';
-type Theme = 'light' | 'dark';
-const THEME_CHANGED = 'triem-ngac-theme-changed';
+export type Theme = 'light' | 'dark';
+export const THEME_CHANGED = 'triem-ngac-theme-changed';
 
-function currentTheme(): Theme {
+export function getCurrentTheme(): Theme {
   const attr = document.documentElement.getAttribute('data-theme');
   if (attr === 'dark' || attr === 'light') return attr;
   const prefersDark = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -17,57 +17,67 @@ function prefersReducedMotion(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-export default function ThemeToggle({ className = '', id }: { className?: string; id?: string }) {
-  const [theme, setTheme] = useState<Theme>(currentTheme);
+export function applyTheme(next: Theme) {
+  document.documentElement.setAttribute('data-theme', next);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, next);
+  } catch {
+    /* bỏ qua khi storage bị chặn */
+  }
+  window.dispatchEvent(new Event(THEME_CHANGED));
+}
+
+export function toggleTheme(triggerEl?: HTMLElement | null): Theme {
+  const next: Theme = getCurrentTheme() === 'dark' ? 'light' : 'dark';
+  const doc = document as Document & {
+    startViewTransition?: (callback: () => void) => { ready: Promise<void> };
+  };
+
+  if (prefersReducedMotion() || typeof doc.startViewTransition !== 'function' || !triggerEl) {
+    applyTheme(next);
+    return next;
+  }
+
+  const rect = triggerEl.getBoundingClientRect();
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  const transition = doc.startViewTransition(() => {
+    flushSync(() => applyTheme(next));
+  });
+  transition.ready
+    .then(() => {
+      const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+      document.documentElement.animate(
+        { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+        {
+          duration: 700,
+          easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
+          pseudoElement: '::view-transition-new(root)',
+        } as KeyframeAnimationOptions,
+      );
+    })
+    .catch(() => undefined);
+  return next;
+}
+
+export function useTheme(): Theme {
+  const [theme, setTheme] = useState<Theme>(getCurrentTheme);
 
   useEffect(() => {
-    const sync = () => setTheme(currentTheme());
+    const sync = () => setTheme(getCurrentTheme());
     window.addEventListener(THEME_CHANGED, sync);
     return () => window.removeEventListener(THEME_CHANGED, sync);
   }, []);
 
+  return theme;
+}
+
+export default function ThemeToggle({ className = '', id }: { className?: string; id?: string }) {
+  const theme = useTheme();
   const dark = theme === 'dark';
 
-  function applyTheme(next: Theme) {
-    document.documentElement.setAttribute('data-theme', next);
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, next);
-    } catch {
-      /* bỏ qua khi storage bị chặn */
-    }
-    window.dispatchEvent(new Event(THEME_CHANGED));
-  }
-
-  function toggle(event: MouseEvent<HTMLButtonElement>) {
-    const next: Theme = currentTheme() === 'dark' ? 'light' : 'dark';
-    const doc = document as Document & {
-      startViewTransition?: (callback: () => void) => { ready: Promise<void> };
-    };
-
-    if (prefersReducedMotion() || typeof doc.startViewTransition !== 'function') {
-      applyTheme(next);
-      return;
-    }
-
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = rect.left + rect.width / 2;
-    const y = rect.top + rect.height / 2;
-    const transition = doc.startViewTransition(() => {
-      flushSync(() => applyTheme(next));
-    });
-    transition.ready
-      .then(() => {
-        const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
-        document.documentElement.animate(
-          { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
-          {
-            duration: 700,
-            easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
-            pseudoElement: '::view-transition-new(root)',
-          } as KeyframeAnimationOptions,
-        );
-      })
-      .catch(() => undefined);
+  function handleToggle(event: MouseEvent<HTMLButtonElement>) {
+    toggleTheme(event.currentTarget);
   }
 
   return (
@@ -79,7 +89,7 @@ export default function ThemeToggle({ className = '', id }: { className?: string
       aria-label={dark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
       aria-pressed={dark}
       title={dark ? 'Giao diện sáng' : 'Giao diện tối'}
-      onClick={toggle}
+      onClick={handleToggle}
     >
       <svg className="u219-sun" viewBox="0 0 16 16" aria-hidden="true">
         <circle cx="8" cy="8" r="3" fill="currentColor" />

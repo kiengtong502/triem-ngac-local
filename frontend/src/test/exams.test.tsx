@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { components } from '../api/types';
+import { LOCAL_USER_EMAIL } from '../api/system';
+import { AuthProvider } from '../features/auth/AuthContext';
 import ExamBuilder from '../features/exams/ExamBuilder';
 import ExamList from '../features/exams/ExamList';
 import { selectCustomOption } from './selectHelper';
@@ -121,12 +123,11 @@ test('owner waits for pending progress and resumes an active attempt before exha
   expect(screen.queryByRole('button', { name: 'Bắt đầu vòng ôn mới' })).not.toBeInTheDocument();
 });
 
-test('saves and reloads access mode, exposing share controls only after publishing', async () => {
+test('saves and reloads access mode, shows only 2 streamlined tabs with sliding pill indicator', async () => {
   let exam = makeExam();
   const fetchMock = vi.fn().mockImplementation(async (path: string, init?: RequestInit) => {
     if (path === `/api/v1/banks/${BANK_ID}`) return new Response(JSON.stringify(makeBank()));
     if (path === `/api/v1/exams/${EXAM_ID}/attempts`) return new Response('[]');
-    if (path === `/api/v1/exams/${EXAM_ID}/share-link`) return new Response('null');
     if (path === `/api/v1/exams/${EXAM_ID}/publish`) {
       exam = { ...exam, status: 'published', published_version: 1 };
       return new Response(JSON.stringify(exam));
@@ -148,10 +149,14 @@ test('saves and reloads access mode, exposing share controls only after publishi
   fireEvent.click(accessSelect);
   expect(screen.getByRole('option', { name: 'Yêu cầu nhập tên' })).toBeInTheDocument();
   fireEvent.keyDown(accessSelect, { key: 'Escape' });
-  fireEvent.click(screen.getByRole('tab', { name: 'Chia sẻ link' }));
-  expect(screen.getByText('Công bố đề để chia sẻ link.')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Tạo link chia sẻ' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('tab', { name: 'Cấu hình đề' }));
+
+  const tablist = screen.getByRole('tablist', { name: 'Các phần của đề' });
+  const tabs = within(tablist).getAllByRole('tab');
+  expect(tabs.map((tab) => tab.textContent)).toEqual(['Cấu hình đề', 'Lịch sử & Thống kê']);
+  expect(within(tablist).queryByRole('tab', { name: 'Chia sẻ link' })).not.toBeInTheDocument();
+  expect(within(tablist).queryByRole('link', { name: 'Phân tích' })).not.toBeInTheDocument();
+  expect(tabs[0].querySelector('.seg-indicator-pill')).toBeInTheDocument();
+
   selectCustomOption(screen.getByLabelText('Quyền truy cập'), 'Ẩn danh');
   fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
   await screen.findByText('Đã lưu bản nháp đề.');
@@ -161,8 +166,11 @@ test('saves and reloads access mode, exposing share controls only after publishi
   expect(await screen.findByLabelText('Quyền truy cập')).toHaveAttribute('value', 'anonymous');
   fireEvent.click(screen.getByRole('button', { name: 'Công bố đề' }));
   await screen.findByText('Đã công bố đề thành công (phiên bản v1).');
-  fireEvent.click(screen.getByRole('tab', { name: 'Chia sẻ link' }));
-  expect(await screen.findByRole('button', { name: 'Tạo link chia sẻ' })).toBeInTheDocument();
+
+  const historyTab = screen.getByRole('tab', { name: 'Lịch sử & Thống kê' });
+  fireEvent.click(historyTab);
+  expect(historyTab.querySelector('.seg-indicator-pill')).toBeInTheDocument();
+  expect(await screen.findByRole('link', { name: 'Xem thống kê' })).toHaveAttribute('href', `/exams/${EXAM_ID}/analytics`);
 });
 
 test('đề trộn tính và hiển thị số câu thực tế từng chương sau làm tròn largest-remainder', async () => {
@@ -707,4 +715,78 @@ test('DrawProgress displays correct-answer progress labels when repeat_wrong_in_
   expect(await screen.findByText('Vòng ôn 2 · Đã làm đúng 12 / 20 câu')).toBeVisible();
   expect(screen.getByText('Còn 8 câu cần ôn · Lượt tiếp theo: 8 câu')).toBeVisible();
   expect(screen.queryByText(/Đã gặp/)).not.toBeInTheDocument();
+});
+
+test('local mode hides Quyền truy cập, uses 3-column grid, keeps access_mode payload, and history table keeps action button on one line', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const savedPayloads: components['schemas']['UpdateExamRequest'][] = [];
+  let exam = makeExam();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/v1/auth/me') {
+        return new Response(
+          JSON.stringify({ id: 'local-user', email: LOCAL_USER_EMAIL, display_name: 'Người dùng cục bộ' }),
+        );
+      }
+      if (path === `/api/v1/banks/${BANK_ID}`) return new Response(JSON.stringify(makeBank()));
+      if (path === `/api/v1/exams/${EXAM_ID}/attempts`) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'attempt-1',
+              exam_id: EXAM_ID,
+              state: 'submitted',
+              started_at: '2026-12-24T01:00:00Z',
+              submitted_at: '2026-12-24T01:10:00Z',
+              score: 9,
+              correct_count: 9,
+              total_questions: 10,
+              show_score: true,
+              draw_round: 1,
+            },
+          ]),
+        );
+      }
+      if (path === `/api/v1/exams/${EXAM_ID}`) {
+        if (init?.method === 'PATCH') {
+          savedPayloads.push(JSON.parse(String(init.body)));
+          exam = { ...exam, revision: exam.revision + 1 };
+        }
+        return new Response(JSON.stringify(exam));
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    }),
+  );
+
+  const { container } = render(
+    <AuthProvider>
+      <MemoryRouter initialEntries={[`/exams/${EXAM_ID}`]}>
+        <Routes>
+          <Route path="/exams/:examId" element={<ExamBuilder />} />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>,
+  );
+
+  await screen.findByLabelText('Chế độ làm bài');
+  await waitFor(() => {
+    expect(screen.queryByLabelText('Quyền truy cập')).not.toBeInTheDocument();
+  });
+  expect(container.querySelector('.exam-form-grid.exam-form-grid-3')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+  await screen.findByText('Đã lưu bản nháp đề.');
+  expect(savedPayloads[0]?.settings?.access_mode).toBe('login_required');
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Lịch sử & Thống kê' }));
+  const resultLink = await screen.findByRole('link', { name: 'Xem kết quả' });
+  expect(resultLink.closest('table')).toHaveClass('history-table');
+
+  const css = readFileSync(resolve(__dirname, '../styles.css'), 'utf-8');
+  const historyBtnRule = css.match(/\.table-wrap table\.history-table td \.badge,\s*\.table-wrap table\.history-table td \.btn\s*\{([^}]+)\}/);
+  expect(historyBtnRule?.[1]).toContain('white-space: nowrap;');
+  const grid3Rule = css.match(/\.exam-form-grid-3\s*\{([^}]+)\}/);
+  expect(grid3Rule?.[1]).toContain('repeat(3, minmax(0, 1fr))');
 });

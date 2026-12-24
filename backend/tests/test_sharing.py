@@ -286,7 +286,8 @@ def test_concurrent_shared_starts_serialize_per_user_or_browser(user_clients, se
 
     def begin():
         with Session(session.bind) as independent:
-            independent.execute(text("SET LOCAL lock_timeout = '5s'"))
+            if independent.get_bind().dialect.name == 'postgresql':
+                independent.execute(text("SET LOCAL lock_timeout = '5s'"))
             user = independent.get(User, taker_id)
             ready.wait()
             result = start_shared_attempt(independent, shared['token'], user, browser_id, 'An')

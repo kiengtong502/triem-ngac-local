@@ -30,7 +30,7 @@ function Find-Python312 {
         $cmd = Get-Command $c.Exe -ErrorAction SilentlyContinue
         if (-not $cmd) { continue }
         try {
-            $verArgs = @($c.Args) + @('-c', 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')
+            $verArgs = @($c.Args) + @('-c', 'import sys; print(sys.version_info.major, sys.version_info.minor, sys.version_info.micro, sep=chr(46))')
             $verText = (& $cmd.Source @verArgs 2>$null | Select-Object -First 1)
             if ($verText -match '^(\d+)\.(\d+)\.(\d+)$') {
                 $major = [int]$Matches[1]
@@ -66,22 +66,6 @@ function Read-DotEnvFile([string]$Path) {
     return $map
 }
 
-function Test-TcpPort([string]$HostName, [int]$Port, [int]$TimeoutMs = 1500) {
-    $client = New-Object System.Net.Sockets.TcpClient
-    try {
-        $iar = $client.BeginConnect($HostName, $Port, $null, $null)
-        if ($iar.AsyncWaitHandle.WaitOne($TimeoutMs, $false)) {
-            $client.EndConnect($iar)
-            return $true
-        }
-        return $false
-    } catch {
-        return $false
-    } finally {
-        $client.Close()
-    }
-}
-
 Write-Host "Triếm Ngặc — Cài đặt môi trường chạy cục bộ trên Windows" -ForegroundColor Green
 
 # 1. Kiểm tra Python 3.12+
@@ -96,42 +80,8 @@ if (-not $pyInfo) {
 }
 Write-Host "Đã tìm thấy Python $($pyInfo.Version) ($($pyInfo.Exe))."
 
-# 2. Kiểm tra PostgreSQL
-Write-Step "2/5 Kiểm tra PostgreSQL"
-$psqlCmd = Get-Command psql -ErrorAction SilentlyContinue
-$psqlPath = $null
-if ($psqlCmd) {
-    $psqlPath = $psqlCmd.Source
-} else {
-    $found = Get-ChildItem -Path 'C:\Program Files\PostgreSQL\*\bin\psql.exe' -ErrorAction SilentlyContinue |
-        Sort-Object FullName -Descending |
-        Select-Object -First 1
-    if ($found) { $psqlPath = $found.FullName }
-}
-$pgServices = @(Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue)
-$pgPortOpen = Test-TcpPort '127.0.0.1' 5432
-
-if ($psqlPath) {
-    Write-Host "Đã tìm thấy psql: $psqlPath"
-}
-if ($pgServices.Count -gt 0) {
-    foreach ($svc in $pgServices) {
-        Write-Host "Dịch vụ PostgreSQL: $($svc.Name) — Trạng thái: $($svc.Status)"
-    }
-}
-if ($pgPortOpen) {
-    Write-Host "Cổng PostgreSQL 127.0.0.1:5432 đang lắng nghe."
-}
-if (-not $psqlPath -and $pgServices.Count -eq 0 -and -not $pgPortOpen) {
-    Write-Host "Cảnh báo: Chưa phát hiện PostgreSQL trên máy." -ForegroundColor Yellow
-    Write-Host "Bạn có thể cài PostgreSQL 16 bằng lệnh:"
-    Write-Host "  winget install PostgreSQL.PostgreSQL.16"
-    Write-Host "Hoặc tải bộ cài chính thức tại: https://www.postgresql.org/download/windows/"
-    Write-Host "Sau khi cài xong, tạo cơ sở dữ liệu (ví dụ triem_ngac_app), cập nhật DATABASE_URL trong .env rồi chạy lại setup.bat."
-}
-
-# 3. Tạo backend\.venv và cài backend
-Write-Step "3/5 Tạo môi trường ảo Python và cài đặt backend"
+# 2. Tạo backend\.venv và cài backend
+Write-Step "2/5 Tạo môi trường ảo Python và cài đặt backend"
 if (-not (Test-Path $VenvPython)) {
     Write-Host "Đang tạo $VenvDir ..."
     $venvArgs = @($pyInfo.Args) + @('-m', 'venv', $VenvDir)
@@ -151,8 +101,8 @@ try {
     Pop-Location
 }
 
-# 4. Tạo .env nếu chưa có và tự sinh SESSION_SECRET
-Write-Step "4/5 Kiểm tra tệp cấu hình .env"
+# 3. Tạo .env nếu chưa có, tự sinh SESSION_SECRET và tạo thư mục data/
+Write-Step "3/5 Kiểm tra tệp cấu hình .env và thư mục dữ liệu"
 if (-not (Test-Path $EnvFile)) {
     if (-not (Test-Path $EnvExample)) {
         Write-Host "Không tìm thấy tệp mẫu .env.example." -ForegroundColor Red
@@ -171,8 +121,19 @@ if (-not (Test-Path $EnvFile)) {
     Write-Host "Đã có tệp .env (giữ nguyên cấu hình hiện tại)."
 }
 
-# 5. Build frontend\dist nếu chưa có
-Write-Step "5/5 Kiểm tra bản build giao diện (frontend/dist)"
+$envMap = Read-DotEnvFile $EnvFile
+$dataDirSetting = $envMap['DATA_DIR']
+if (-not $dataDirSetting) { $dataDirSetting = 'data' }
+$dataDirPath = if ([System.IO.Path]::IsPathRooted($dataDirSetting)) { $dataDirSetting } else { Join-Path $RepoRoot $dataDirSetting }
+if (-not (Test-Path $dataDirPath)) {
+    New-Item -ItemType Directory -Path $dataDirPath -Force | Out-Null
+    Write-Host "Đã tạo thư mục dữ liệu: $dataDirPath"
+} else {
+    Write-Host "Thư mục dữ liệu đã sẵn sàng: $dataDirPath"
+}
+
+# 4. Build frontend\dist nếu chưa có
+Write-Step "4/5 Kiểm tra bản build giao diện (frontend/dist)"
 $distIndex = Join-Path $FrontendDir 'dist\index.html'
 if (-not $SkipFrontend) {
     if (-not (Test-Path $distIndex)) {
@@ -201,57 +162,50 @@ if (-not $SkipFrontend) {
     }
 }
 
-# Chạy migration Alembic trên DB cấu hình trong .env
+# 5. Chạy migration Alembic trên cơ sở dữ liệu cấu hình trong .env
 if (-not $SkipMigrate) {
-    Write-Step "Áp dụng migration cơ sở dữ liệu (alembic upgrade head)"
-    $envMap = Read-DotEnvFile $EnvFile
+    Write-Step "5/5 Áp dụng migration cơ sở dữ liệu (alembic upgrade head)"
     $dbUrl = $envMap['DATABASE_URL']
     if (-not $dbUrl) {
-        Write-Host "Chưa cấu hình DATABASE_URL trong .env — bỏ qua bước migration." -ForegroundColor Yellow
-    } else {
-        $dbName = (& $VenvPython -c "import sys; from sqlalchemy.engine import make_url; print(make_url(sys.argv[1]).database or '')" $dbUrl 2>$null)
-        if ($dbName) { $dbName = $dbName.Trim() }
-        Write-Host "Đang kiểm tra kết nối tới cơ sở dữ liệu '$dbName' ..."
-        $checkScript = @"
+        $dbUrl = 'sqlite:///data/triem_ngac.db'
+        Write-Host "Không thấy DATABASE_URL trong .env — dùng mặc định $dbUrl."
+    }
+    Write-Host "Đang kiểm tra kết nối cơ sở dữ liệu ($dbUrl) ..."
+    $checkScript = @"
 import sys
-from sqlalchemy import create_engine, text
-engine = create_engine(sys.argv[1], connect_args={'connect_timeout': 3})
+from sqlalchemy import text
+sys.path.insert(0, sys.argv[2])
+from app.db import build_engine
+engine = build_engine(sys.argv[1])
 try:
     with engine.connect() as conn:
         conn.execute(text('SELECT 1'))
 finally:
     engine.dispose()
 "@
-        $prevErr = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        $checkOut = & $VenvPython -c $checkScript $dbUrl 2>&1
-        $checkCode = $LASTEXITCODE
-        $ErrorActionPreference = $prevErr
+    $prevErr = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $checkOut = & $VenvPython -c $checkScript $dbUrl $BackendDir 2>&1
+    $checkCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevErr
 
-        if ($checkCode -eq 0) {
-            Push-Location $BackendDir
-            try {
-                & $VenvAlembic upgrade head
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Host "Chạy alembic upgrade head thất bại." -ForegroundColor Red
-                    exit $LASTEXITCODE
-                }
-            } finally {
-                Pop-Location
+    if ($checkCode -eq 0) {
+        Push-Location $BackendDir
+        try {
+            & $VenvAlembic upgrade head
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "Chạy alembic upgrade head thất bại." -ForegroundColor Red
+                exit $LASTEXITCODE
             }
-            Write-Host "Migration hoàn tất trên '$dbName'." -ForegroundColor Green
-        } else {
-            Write-Host "Chưa thể kết nối tới cơ sở dữ liệu '$dbName'." -ForegroundColor Yellow
-            Write-Host ($checkOut -join "`n") -ForegroundColor DarkYellow
-            Write-Host ""
-            Write-Host "Hướng dẫn hoàn tất bước cơ sở dữ liệu:"
-            Write-Host "  1. Bảo đảm PostgreSQL đang chạy và đã tạo cơ sở dữ liệu '$dbName':"
-            Write-Host "     psql -U postgres -c `"CREATE DATABASE $dbName;`""
-            Write-Host "  2. Kiểm tra tên đăng nhập/mật khẩu trong tệp .env (DATABASE_URL)."
-            Write-Host "  3. Chạy lại setup.bat hoặc chạy thủ công:"
-            Write-Host "     cd backend"
-            Write-Host "     .venv\Scripts\alembic.exe upgrade head"
+        } finally {
+            Pop-Location
         }
+        Write-Host "Migration hoàn tất." -ForegroundColor Green
+    } else {
+        Write-Host "Không thể mở hoặc kết nối tới cơ sở dữ liệu theo DATABASE_URL trong .env." -ForegroundColor Red
+        Write-Host ($checkOut -join "`n") -ForegroundColor DarkYellow
+        Write-Host "Hãy kiểm tra đường dẫn DATABASE_URL trong .env và quyền ghi thư mục dữ liệu."
+        exit 1
     }
 }
 

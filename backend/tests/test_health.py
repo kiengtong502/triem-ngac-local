@@ -1,19 +1,20 @@
-import os
-
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
+from app.config import get_settings
 
-def test_health_uses_postgres(session, client):
-    assert session.bind.dialect.name == "postgresql"
-    assert session.execute(text("SHOW server_version")).scalar().startswith("16.")
+
+def test_health_uses_sqlite(session, client):
+    assert session.bind.dialect.name == "sqlite"
+    assert session.execute(text("PRAGMA foreign_keys")).scalar() == 1
+    assert session.execute(text("PRAGMA journal_mode")).scalar().lower() == "wal"
     response = client.get("/api/v1/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "database": "ok"}
 
 
 def test_health_database_unavailable(session, client, monkeypatch):
-    secret = os.environ["TEST_DATABASE_URL"]
+    secret = get_settings().database_url.get_secret_value()
 
     def unavailable(*args, **kwargs):
         raise OperationalError("SELECT 1", {}, Exception(secret))
@@ -27,8 +28,10 @@ def test_health_database_unavailable(session, client, monkeypatch):
         "details": None,
     }
     assert secret not in response.text
-    assert session.bind.engine.url.password not in response.text
-    assert session.bind.engine.url.host not in response.text
+    if session.bind.engine.url.password:
+        assert session.bind.engine.url.password not in response.text
+    if session.bind.engine.url.host:
+        assert session.bind.engine.url.host not in response.text
 
 
 def test_rejects_nonlocal_host(client):

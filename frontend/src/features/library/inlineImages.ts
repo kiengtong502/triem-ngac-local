@@ -9,7 +9,7 @@ export const DEFAULT_INLINE_IMAGE_SCALE = 100;
 export const MATH_FORMULA_ALT = 'Công thức toán học';
 
 const INLINE_IMAGE_TOKEN_SOURCE = '\\[\\[img:([A-Za-z0-9_-]+)(?:\\|(\\d+))?\\]\\]';
-const DISPLAY_INLINE_TOKEN_SOURCE = '\\[\\[\\s*(công\\s+thức|ảnh)\\s+(\\d+)\\s*\\]\\]';
+const DISPLAY_INLINE_TOKEN_SOURCE = '\\[\\[\\s*(biểu\\s+thức|công\\s+thức|ảnh)\\s+(\\d+)\\s*\\]\\]';
 
 export type InlineImageSegment =
   | { type: 'text'; value: string }
@@ -36,8 +36,8 @@ export function buildInlineImageLabels(images?: ImageRef[] | null): InlineImageL
       formulaCount += 1;
       return {
         assetId: img.asset_id,
-        badge: `Công thức ${formulaCount}`,
-        token: `[[công thức ${formulaCount}]]`,
+        badge: `Biểu thức ${formulaCount}`,
+        token: `[[biểu thức ${formulaCount}]]`,
         kind: 'formula',
         index: formulaCount,
       };
@@ -93,8 +93,12 @@ export function fromDisplayInlineTokens(
   if (labels.length === 0) return displayText;
   const byKey = new Map<string, InlineImageLabel>();
   for (const label of labels) {
-    const kind = label.kind === 'formula' ? 'công thức' : 'ảnh';
-    byKey.set(normalizeDisplayKey(kind, label.index), label);
+    if (label.kind === 'formula') {
+      byKey.set(normalizeDisplayKey('biểu thức', label.index), label);
+      byKey.set(normalizeDisplayKey('công thức', label.index), label);
+    } else {
+      byKey.set(normalizeDisplayKey('ảnh', label.index), label);
+    }
   }
   const normalized = displayText.normalize('NFC');
   const regex = new RegExp(DISPLAY_INLINE_TOKEN_SOURCE, 'giu');
@@ -198,6 +202,70 @@ export function extractInlineImageIds(
   return ids;
 }
 
+export function buildInlineImagesFromRuns(runs: TextRun[] | undefined | null): ImageRef[] {
+  const ids = extractInlineImageIds(runs);
+  return Array.from(ids, (asset_id) => ({ asset_id, alt: MATH_FORMULA_ALT }));
+}
+
+export function buildExplanationImages(
+  runs: TextRun[] | undefined | null,
+  stemImages?: ImageRef[] | null,
+  choices?: Array<{ images?: ImageRef[] | null }> | null,
+): ImageRef[] {
+  const knownById = new Map<string, ImageRef>();
+  for (const img of stemImages ?? []) {
+    if (!knownById.has(img.asset_id)) {
+      knownById.set(img.asset_id, img);
+    }
+  }
+  for (const choice of choices ?? []) {
+    for (const img of choice.images ?? []) {
+      if (!knownById.has(img.asset_id)) {
+        knownById.set(img.asset_id, img);
+      }
+    }
+  }
+  const ids = extractInlineImageIds(runs);
+  return Array.from(
+    ids,
+    (asset_id) => knownById.get(asset_id) ?? { asset_id, alt: MATH_FORMULA_ALT },
+  );
+}
+
+export function sanitizeInlineImageTokens(
+  text: string,
+  images?: ImageRef[] | null,
+): string {
+  if (!text) return '';
+  const altById = new Map<string, string>();
+  for (const img of images ?? []) {
+    if (!altById.has(img.asset_id)) {
+      altById.set(img.asset_id, img.alt.trim());
+    }
+  }
+  const regex = new RegExp(INLINE_IMAGE_TOKEN_SOURCE, 'g');
+  return text.replace(regex, (_raw, assetId: string) => {
+    const alt = altById.get(assetId) ?? '';
+    return !alt || alt === MATH_FORMULA_ALT ? '[biểu thức]' : '[ảnh]';
+  });
+}
+
+export function sanitizeUnmatchedInlineRuns(
+  runs: TextRun[] | undefined | null,
+  images?: ImageRef[] | null,
+): TextRun[] {
+  if (!runs || runs.length === 0) return [];
+  const knownIds = new Set((images ?? []).map((img) => img.asset_id));
+  const regex = new RegExp(INLINE_IMAGE_TOKEN_SOURCE, 'g');
+  return runs.map((run) => {
+    if (!run.text || !run.text.includes('[[img:')) return run;
+    const text = run.text.replace(regex, (raw, assetId: string) =>
+      knownIds.has(assetId) ? raw : '[biểu thức]',
+    );
+    return text === run.text ? run : { ...run, text };
+  });
+}
+
 export function filterNonInlineImages(
   images: ImageRef[] | undefined | null,
   runs: TextRun[] | undefined | null,
@@ -278,9 +346,11 @@ function displayTokenRegex(displayToken: string): RegExp | null {
     displayToken.normalize('NFC'),
   );
   if (!match) return null;
-  const kindPattern = match[1].toLocaleLowerCase('vi').startsWith('công')
-    ? 'công\\s+thức'
-    : 'ảnh';
+  const normalizedKind = match[1].toLocaleLowerCase('vi');
+  const kindPattern =
+    normalizedKind.startsWith('biểu') || normalizedKind.startsWith('công')
+      ? '(?:biểu|công)\\s+thức'
+      : 'ảnh';
   return new RegExp(`\\[\\[\\s*${kindPattern}\\s+0*${Number(match[2])}\\s*\\]\\]`, 'giu');
 }
 

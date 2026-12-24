@@ -2,6 +2,13 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { Link, useParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
+import QuestionImages, { ownerImageUrl } from '../../components/QuestionImages';
+import {
+  filterNonInlineImages,
+  sanitizeInlineImageTokens,
+  sanitizeUnmatchedInlineRuns,
+} from '../library/inlineImages';
+import { TextRuns } from '../library/TextRuns';
 
 type Analytics = components['schemas']['ExamAnalyticsResponse'];
 
@@ -216,38 +223,80 @@ export default function ExamAnalytics() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.question_stats.map((q) => (
-                    <tr key={q.question_id}>
-                      <td>
-                        Câu #{q.source_number ?? '—'}: {q.stem_preview}
-                      </td>
-                      <td>{q.chapter_title}</td>
-                      <td className="tabular">{q.seen_count}</td>
-                      <td className="tabular">
-                        {q.correct_count} / {q.wrong_count} / {q.unanswered_count}
-                      </td>
-                      <td>
-                        <span className="rate-cell">
-                          <RateBar value={q.correct_rate} />
-                          <span className="tabular">{percent(q.correct_rate)}</span>
-                        </span>
-                      </td>
-                      <td>
-                        <ul className="distribution">
-                          {q.choice_distribution.map((c) => (
-                            <li key={c.choice_id} className="tabular">
-                              {c.label}. {c.content_preview}
-                              {c.is_correct ? ' (Đáp án đúng)' : ''}: {c.selected_count}
-                              <RateBar
-                                value={q.seen_count > 0 ? c.selected_count / q.seen_count : 0}
-                                tone={c.is_correct ? 'ok' : 'accent'}
+                  {data.question_stats.map((q) => {
+                    const hasStemRuns = Boolean(q.stem && q.stem.length > 0);
+                    const safeStemRuns = hasStemRuns
+                      ? sanitizeUnmatchedInlineRuns(q.stem, q.stem_images)
+                      : [];
+                    return (
+                      <tr key={q.question_id}>
+                        <td className="analytics-question-cell">
+                          <div>
+                            Câu #{q.source_number ?? '—'}:{' '}
+                            {hasStemRuns ? (
+                              <TextRuns
+                                runs={safeStemRuns}
+                                images={q.stem_images}
+                                imageUrl={ownerImageUrl}
                               />
-                            </li>
-                          ))}
-                        </ul>
-                      </td>
-                    </tr>
-                  ))}
+                            ) : (
+                              sanitizeInlineImageTokens(q.stem_preview, q.stem_images)
+                            )}
+                          </div>
+                          <QuestionImages
+                            images={filterNonInlineImages(q.stem_images, q.stem)}
+                            imageUrl={ownerImageUrl}
+                          />
+                        </td>
+                        <td>{q.chapter_title}</td>
+                        <td className="tabular">{q.seen_count}</td>
+                        <td className="tabular">
+                          {q.correct_count} / {q.wrong_count} / {q.unanswered_count}
+                        </td>
+                        <td>
+                          <span className="rate-cell">
+                            <RateBar value={q.correct_rate} />
+                            <span className="tabular">{percent(q.correct_rate)}</span>
+                          </span>
+                        </td>
+                        <td>
+                          <ul className="distribution">
+                            {q.choice_distribution.map((c) => {
+                              const hasChoiceRuns = Boolean(c.content && c.content.length > 0);
+                              const safeChoiceRuns = hasChoiceRuns
+                                ? sanitizeUnmatchedInlineRuns(c.content, c.images)
+                                : [];
+                              return (
+                                <li key={c.choice_id} className="tabular">
+                                  <span className="distribution-choice-line">
+                                    {c.label}.{' '}
+                                    {hasChoiceRuns ? (
+                                      <TextRuns
+                                        runs={safeChoiceRuns}
+                                        images={c.images}
+                                        imageUrl={ownerImageUrl}
+                                      />
+                                    ) : (
+                                      sanitizeInlineImageTokens(c.content_preview, c.images)
+                                    )}
+                                    {c.is_correct ? ' (Đáp án đúng)' : ''}: {c.selected_count}
+                                  </span>
+                                  <QuestionImages
+                                    images={filterNonInlineImages(c.images, c.content)}
+                                    imageUrl={ownerImageUrl}
+                                  />
+                                  <RateBar
+                                    value={q.seen_count > 0 ? c.selected_count / q.seen_count : 0}
+                                    tone={c.is_correct ? 'ok' : 'accent'}
+                                  />
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
