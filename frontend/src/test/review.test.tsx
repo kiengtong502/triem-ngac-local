@@ -158,7 +158,15 @@ test('merge/split button and menu item are removed from ReviewWorkspace', async 
   const moreBtn = await screen.findByRole('button', { name: /^Thêm$/ });
   expect(screen.queryByRole('button', { name: 'Gộp / tách câu hỏi' })).not.toBeInTheDocument();
   fireEvent.click(moreBtn);
-  expect(screen.queryByRole('menuitem', { name: 'Gộp / tách câu hỏi' })).not.toBeInTheDocument();
+  const menu = screen.getByRole('menu', { name: 'Thao tác bộ câu hỏi' });
+  expect(within(menu).queryByRole('menuitem', { name: 'Gộp / tách câu hỏi' })).not.toBeInTheDocument();
+  expect(within(menu).queryByRole('menuitem', { name: /Ảnh từ tài liệu|Đóng khay ảnh/ })).not.toBeInTheDocument();
+  expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+    'Đổi tên bộ',
+    'Quản lý chương',
+    'Mở tài liệu gốc',
+    'Xóa bộ câu hỏi',
+  ]);
 });
 
 test('chapter creation and edit failures are actionable inside the chapter dialog', async () => {

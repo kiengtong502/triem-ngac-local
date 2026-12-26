@@ -1503,22 +1503,6 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
             <FileText size={18} strokeWidth={1.75} aria-hidden="true" />
             <span>Mở tài liệu gốc</span>
           </button>
-          {hasImageTray && (
-            <button
-              type="button"
-              className="menu-item"
-              role="menuitem"
-              onClick={() => {
-                closeMoreMenu(false);
-                setImagesOpen((v) => !v);
-              }}
-              onFocus={(e) => moveHighlight(e.currentTarget)}
-              onPointerEnter={(e) => moveHighlight(e.currentTarget)}
-            >
-              <ImageIcon size={18} strokeWidth={1.75} aria-hidden="true" />
-              <span>{imagesOpen ? 'Đóng khay ảnh' : 'Ảnh từ tài liệu'}</span>
-            </button>
-          )}
           <button
             type="button"
             className="menu-item danger"
