@@ -39,7 +39,7 @@ function setup(originals: Question[], direct?: Question) {
 }
 
 for (const kind of ['stem', 'choice', 'image-only choice'] as const) {
-  test(`restructure blocks ${kind} in the dialog without losing the original or dirty draft`, async () => {
+  test(`image ${kind} question remains editable and restructure button is absent`, async () => {
     const q = question();
     if (kind === 'stem') { q.stem = []; q.stem_images = [ref]; }
     else { q.choices[0].images = [ref]; if (kind === 'image-only choice') q.choices[0].content = []; }
@@ -48,17 +48,9 @@ for (const kind of ['stem', 'choice', 'image-only choice'] as const) {
     fireEvent.click(await screen.findByRole('button', { name: 'Sửa Câu 1' }));
     const stem = await screen.findByLabelText('Nội dung câu hỏi');
     fireEvent.change(stem, { target: { value: 'Bản nháp chưa lưu' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Gộp / tách câu hỏi' }));
-    const dialog = screen.getByRole('dialog', { name: 'Gộp / tách câu hỏi' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận gộp / tách' }));
-    const error = await within(dialog).findByRole('alert');
-    expect(error).toHaveTextContent(/câu hỏi có ảnh/);
-    expect(error).toHaveTextContent(/giữ nguyên/);
-    expect(error).toHaveTextContent(/trình biên tập câu hỏi/);
-    expect(error).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Gộp / tách câu hỏi' })).not.toBeInTheDocument();
     expect(requests).toHaveLength(0);
     expect(q).toEqual(before);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy' }));
     expect(screen.getByLabelText('Nội dung câu hỏi')).toHaveValue('Bản nháp chưa lưu');
     const group = screen.getByRole('group', { name: kind === 'stem' ? 'Ảnh câu hỏi' : 'Ảnh lựa chọn 1' });
     fireEvent.click(within(group).getByRole('button', { name: /Chỉnh sửa ảnh/ }));
@@ -69,36 +61,23 @@ for (const kind of ['stem', 'choice', 'image-only choice'] as const) {
   });
 }
 
-test('submit checks newly selected image question but allows text-only selection with unselected bank images', async () => {
+test('secondary menu does not expose restructure action when bank has mixed text and image questions', async () => {
   const text = question(), image = question('image', '2');
   image.choices[0].images = [ref]; image.choices[0].content = [];
   const before = structuredClone(image);
   const requests = setup([text, image]);
-  fireEvent.click(await screen.findByRole('button', { name: 'Gộp / tách câu hỏi' }));
-  const dialog = screen.getByRole('dialog', { name: 'Gộp / tách câu hỏi' });
-  const imageSelection = within(dialog).getByRole('checkbox', { name: 'Câu 2: Câu chữ 2' });
-  expect(imageSelection).not.toBeChecked();
-  fireEvent.click(imageSelection);
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận gộp / tách' }));
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent(/câu hỏi có ảnh/);
+  const moreBtn = await screen.findByRole('button', { name: /^Thêm$/ });
+  expect(screen.queryByRole('button', { name: 'Gộp / tách câu hỏi' })).not.toBeInTheDocument();
+  fireEvent.click(moreBtn);
+  expect(screen.queryByRole('menuitem', { name: 'Gộp / tách câu hỏi' })).not.toBeInTheDocument();
   expect(requests).toHaveLength(0);
   expect(image).toEqual(before);
-  fireEvent.click(imageSelection);
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận gộp / tách' }));
-  await waitFor(() => expect(requests).toHaveLength(1));
-  expect(requests[0].question_ids).toEqual([text.id]);
-  expect(requests[0].replacements[0].choices.map((c: any) => c.content[0].text)).toEqual(['One', 'Two']);
-  expect(image).toEqual(before);
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });
 
-test('deep-linked image original outside the current question page is also blocked', async () => {
+test('deep-linked image original outside the current question page loads without restructure action', async () => {
   const direct = question('direct', '51'); direct.stem_images = [ref];
   const requests = setup([question()], direct);
   await waitFor(() => expect(screen.getByLabelText('Nội dung câu hỏi')).toHaveValue('Câu chữ 51'));
-  fireEvent.click(screen.getByRole('button', { name: 'Gộp / tách câu hỏi' }));
-  const dialog = screen.getByRole('dialog', { name: 'Gộp / tách câu hỏi' });
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận gộp / tách' }));
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent(/câu hỏi có ảnh/);
+  expect(screen.queryByRole('button', { name: 'Gộp / tách câu hỏi' })).not.toBeInTheDocument();
   expect(requests).toHaveLength(0);
 });

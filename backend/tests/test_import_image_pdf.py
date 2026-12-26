@@ -295,3 +295,168 @@ def test_pdf_explicit_next_page_figure_belongs_to_continued_stem(tmp_path):
     assert suggestion.reason == 'page_continuation'
     assert suggestion.targets[0].question_id == parsed.questions[0].id
     assert suggestion.targets[0].choice_id is None
+
+
+def _side_by_side_figures_pdf(path, *, bordered: bool = True, include_captions: bool = True):
+    from pathlib import Path
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    font = next((p for p in [
+        Path('C:/Windows/Fonts/arial.ttf'),
+        Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'),
+        Path('/Library/Fonts/Arial.ttf'),
+    ] if p.exists()), None)
+    assert font is not None, 'Portable Vietnamese fixture needs Arial or DejaVu Sans'
+    font_name = 'CaptionFixtureFont'
+    if font_name not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont(font_name, str(font)))
+
+    c = canvas.Canvas(str(path), pagesize=(600, 800), invariant=1)
+    c.setFont(font_name, 12)
+    c.drawString(40, 720, 'Câu 2. Quan sát Hình 1 và Hình 2 dưới đây. Phát biểu nào đúng?')
+    if bordered:
+        for x in (40, 290, 540):
+            c.line(x, 510, x, 680)
+        for y in (510, 680):
+            c.line(40, y, 540, y)
+    if include_captions:
+        c.drawString(135, 650, 'Hình 1:')
+        c.drawString(385, 650, 'Hình 2.')
+    # Left column: circle (vector curves); Right column: square (vector rect)
+    c.circle(160, 575, 40, stroke=1, fill=0)
+    c.rect(375, 535, 80, 80, stroke=1, fill=0)
+    c.drawString(40, 460, 'A. Hình 1 là hình tròn và Hình 2 là hình vuông.')
+    c.drawString(40, 435, 'B. Cả hai hình đều là tam giác.')
+    c.save()
+
+
+@pytest.mark.parametrize('bordered', [True, False])
+def test_pdf_side_by_side_figures_attach_captions_and_strip_trailing_labels(tmp_path, bordered):
+    from app.imports.images.association import (
+        apply_image_captions,
+        strip_matched_captions_from_runs,
+        suggest_image_targets,
+    )
+    from app.imports.images.pdf import exclude_figure_text, extract_pdf_images
+    from app.imports.parser import parse_document
+
+    path = tmp_path / f'side-by-side-{"bordered" if bordered else "borderless"}.pdf'
+    _side_by_side_figures_pdf(path, bordered=bordered, include_captions=True)
+    doc = read_pdf(path, uuid4())
+    images = extract_pdf_images(path, doc, ImageLimits())
+    parsed = parse_document(exclude_figure_text(doc, images))
+
+    assert len(parsed.questions) == 1
+    assert len(images.occurrences) == 2
+    suggestions = suggest_image_targets(doc, parsed, images, pdf_path=path)
+    assert [s.reason for s in suggestions] == ['inline_stem', 'inline_stem']
+
+    captioned, removals = apply_image_captions(doc, parsed, images, suggestions, pdf_path=path)
+    assert [o.alt_hint for o in captioned.occurrences] == ['Hình 1', 'Hình 2']
+    # Left occurrence is the circle, right occurrence is the square.
+    assert captioned.occurrences[0].locator.bbox[0] < captioned.occurrences[1].locator.bbox[0]
+
+    q = parsed.questions[0]
+    labels = [label for _key, label in removals.get(q.id, [])]
+    cleaned_stem = strip_matched_captions_from_runs(q.stem, labels)
+    assert ''.join(r.text for r in cleaned_stem) == 'Quan sát Hình 1 và Hình 2 dưới đây. Phát biểu nào đúng?'
+
+
+def test_pdf_prose_mentioning_hinh_1_hinh_2_without_standalone_captions_is_preserved(tmp_path):
+    from app.imports.images.association import (
+        apply_image_captions,
+        strip_matched_captions_from_runs,
+        suggest_image_targets,
+    )
+    from app.imports.images.pdf import exclude_figure_text, extract_pdf_images
+    from app.imports.parser import parse_document
+
+    path = tmp_path / 'prose-only-hinh.pdf'
+    _side_by_side_figures_pdf(path, bordered=False, include_captions=False)
+    doc = read_pdf(path, uuid4())
+    images = extract_pdf_images(path, doc, ImageLimits())
+    parsed = parse_document(exclude_figure_text(doc, images))
+    suggestions = suggest_image_targets(doc, parsed, images, pdf_path=path)
+
+    captioned, removals = apply_image_captions(doc, parsed, images, suggestions, pdf_path=path)
+    assert [o.alt_hint for o in captioned.occurrences] == ['', '']
+    assert removals == {}
+
+    q = parsed.questions[0]
+    stem_text = ''.join(r.text for r in q.stem)
+    assert stem_text == 'Quan sát Hình 1 và Hình 2 dưới đây. Phát biểu nào đúng?'
+    # Even if strip_matched_captions_from_runs is called with ['Hình 1', 'Hình 2'], prose is never cut.
+    assert ''.join(r.text for r in strip_matched_captions_from_runs(q.stem, ['Hình 1', 'Hình 2'])) == stem_text
+
+
+def _side_by_side_bien_figures_pdf(path, *, bordered: bool = True):
+    from pathlib import Path
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    font = next((p for p in [
+        Path('C:/Windows/Fonts/arial.ttf'),
+        Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'),
+        Path('/Library/Fonts/Arial.ttf'),
+    ] if p.exists()), None)
+    assert font is not None, 'Portable Vietnamese fixture needs Arial or DejaVu Sans'
+    font_name = 'CaptionFixtureFont'
+    if font_name not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont(font_name, str(font)))
+
+    c = canvas.Canvas(str(path), pagesize=(600, 800), invariant=1)
+    c.setFont(font_name, 12)
+    c.drawString(40, 720, 'Câu 5. Bảng dưới đây mô tả hai biển hình học. Biển nào có đường bao tròn?')
+    if bordered:
+        for x in (40, 290, 540):
+            c.line(x, 515, x, 680)
+        for y in (515, 680):
+            c.line(40, y, 540, y)
+    # Left column: circle (Biển M); Right column: triangle (Biển N)
+    c.circle(160, 610, 40, stroke=1, fill=0)
+    tri = c.beginPath()
+    tri.moveTo(375, 570)
+    tri.lineTo(455, 570)
+    tri.lineTo(415, 650)
+    tri.close()
+    c.drawPath(tri, stroke=1, fill=0)
+    # Captions placed right below the shapes (within 20pt) so pdf.py must exclude them from vector crops.
+    c.drawString(140, 548, 'Biển M')
+    c.drawString(395, 548, 'Biển N')
+    c.drawString(40, 460, 'A. Biển M.')
+    c.drawString(40, 435, 'B. Biển N.')
+    c.save()
+
+
+@pytest.mark.parametrize('bordered', [True, False])
+def test_pdf_side_by_side_bien_m_bien_n_captions_and_stem_cleanup(tmp_path, bordered):
+    from app.imports.images.association import (
+        apply_image_captions,
+        strip_matched_captions_from_runs,
+        suggest_image_targets,
+    )
+    from app.imports.images.pdf import exclude_figure_text, extract_pdf_images
+    from app.imports.parser import parse_document
+
+    path = tmp_path / f'bien-m-bien-n-{"bordered" if bordered else "borderless"}.pdf'
+    _side_by_side_bien_figures_pdf(path, bordered=bordered)
+    doc = read_pdf(path, uuid4())
+    images = extract_pdf_images(path, doc, ImageLimits())
+    parsed = parse_document(exclude_figure_text(doc, images))
+
+    assert len(parsed.questions) == 1
+    assert len(images.occurrences) == 2
+    suggestions = suggest_image_targets(doc, parsed, images, pdf_path=path)
+    assert [s.reason for s in suggestions] == ['inline_stem', 'inline_stem']
+
+    captioned, removals = apply_image_captions(doc, parsed, images, suggestions, pdf_path=path)
+    assert [o.alt_hint for o in captioned.occurrences] == ['Biển M', 'Biển N']
+    assert captioned.occurrences[0].locator.bbox[0] < captioned.occurrences[1].locator.bbox[0]
+
+    q = parsed.questions[0]
+    raw_stem = ''.join(r.text for r in q.stem)
+    assert 'Biển M' in raw_stem and 'Biển N' in raw_stem
+    labels = [label for _key, label in removals.get(q.id, [])]
+    cleaned_stem = strip_matched_captions_from_runs(q.stem, labels)
+    assert ''.join(r.text for r in cleaned_stem) == 'Bảng dưới đây mô tả hai biển hình học. Biển nào có đường bao tròn?'

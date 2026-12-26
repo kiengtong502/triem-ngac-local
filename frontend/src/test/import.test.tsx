@@ -63,11 +63,16 @@ describe('ImportForm', () => {
     expect(limitsPanel).not.toHaveAttribute('inert');
     expect(limitsPanel).toHaveClass('open');
 
-    // Khối tùy chọn mặc định thu gọn, mở ra chọn tệp đáp án rồi thu gọn lại vẫn giữ tệp
+    // Khối tùy chọn mặc định thu gọn (AccordionSection), mở ra chọn tệp đáp án rồi thu gọn lại vẫn giữ tệp
     const toggle = screen.getByRole('button', { name: /Có tệp đáp án riêng\?/i });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const answerPanel = document.getElementById(toggle.getAttribute('aria-controls')!);
+    expect(answerPanel).toHaveAttribute('inert');
+    expect(answerPanel).toHaveClass('accordion-panel');
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(answerPanel).not.toHaveAttribute('inert');
+    expect(answerPanel).toHaveClass('open');
 
     const answerFile = new File(['1. A'], 'dapan.txt', { type: 'text/plain' });
     fireEvent.change(screen.getByLabelText('Tệp đáp án đi kèm (tùy chọn)'), {
@@ -77,6 +82,7 @@ describe('ImportForm', () => {
 
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(answerPanel).toHaveAttribute('inert');
     expect(screen.getByText('Đã chọn tệp')).toBeInTheDocument();
 
     // Đổi sang Đáp án riêng -> ẩn khối tùy chọn và bắt buộc chọn bộ đích

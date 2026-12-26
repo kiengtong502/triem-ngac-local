@@ -214,7 +214,7 @@ def auto_apply_document_answers(session: Session, job: ImportJob, document: Sour
 
 
 def discover_images(session, job, document, path, extracted, parsed, extraction=None):
-    from app.imports.images.association import suggest_image_targets
+    from app.imports.images.association import apply_image_captions, suggest_image_targets
     from app.imports.image_candidates import persist_candidates
     from app.imports.images.types import ImageExtractionResult
     if document.image_discovery.get('state') in ('complete', 'not_applicable'):
@@ -227,11 +227,20 @@ def discover_images(session, job, document, path, extracted, parsed, extraction=
     if document.kind == 'pdf':
         from app.imports.images.pdf import append_pdf_math_issues
         append_pdf_math_issues(extracted, result)
-    suggestions = suggest_image_targets(extracted, parsed, result, pdf_path=path if document.kind == 'pdf' else None)
+    pdf_path = path if document.kind == 'pdf' else None
+    suggestions = suggest_image_targets(extracted, parsed, result, pdf_path=pdf_path)
+    caption_removals = {}
     if document.role == 'answer_key':
         from dataclasses import replace
         suggestions = [replace(s, targets=[], reason='answer_key_review') for s in suggestions]
-    persist_candidates(session, job, document, result, suggestions, pdf_path=path if document.kind == 'pdf' else None)
+    elif document.role == 'questions':
+        result, caption_removals = apply_image_captions(
+            extracted, parsed, result, suggestions, pdf_path=pdf_path,
+        )
+    persist_candidates(
+        session, job, document, result, suggestions,
+        pdf_path=pdf_path, caption_removals=caption_removals,
+    )
 
 
 def prepare_pdf_parse(document, path, extracted, checkpoint):

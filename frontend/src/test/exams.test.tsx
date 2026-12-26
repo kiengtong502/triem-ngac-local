@@ -86,7 +86,7 @@ test('saves and publishes non-repeating mode with its existing scope controls', 
   vi.stubGlobal('fetch', fetchMock);
   render(<MemoryRouter initialEntries={[`/exams/${EXAM_ID}`]}><Routes><Route path="/exams/:examId" element={<ExamBuilder />} /></Routes></MemoryRouter>);
   selectCustomOption(await screen.findByLabelText('Cách bốc câu'), 'Không lặp câu giữa các lượt');
-  expect(screen.getByText(/lượt cuối có thể ít câu hơn/i)).toBeVisible();
+  expect(screen.getByRole('checkbox', { name: /Giữ lại câu sai\/bỏ trống/i })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Công bố đề' }));
   await screen.findByText(/Đã công bố đề thành công/);
   expect(JSON.parse(fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')![1].body as string).draw_mode).toBe('non_repeating');
@@ -423,17 +423,17 @@ test('ExamList opens Slide-Over Drawer for create/edit with presets, collapsible
   expect(modal.closest('.modal-drawer')).toBeNull();
   expect(modal.closest('.modal-dialog')).toBeInTheDocument();
 
-  // "Tùy chỉnh nâng cao" is collapsed by default on create
-  const advBtn = within(modal).getByRole('button', { name: 'Tùy chỉnh nâng cao' });
-  expect(advBtn).toHaveAttribute('aria-expanded', 'false');
-  const advPanelId = advBtn.getAttribute('aria-controls');
-  expect(advPanelId).toBeTruthy();
-  expect(document.getElementById(advPanelId!)).toHaveAttribute('inert');
+  // All configuration fields are rendered expanded by default on create (no accordion or preset bar)
+  expect(within(modal).queryByRole('button', { name: 'Tùy chỉnh nâng cao' })).not.toBeInTheDocument();
+  expect(within(modal).queryByRole('heading', { name: 'Chọn nhanh chế độ' })).not.toBeInTheDocument();
+  expect(within(modal).getByLabelText('Phạm vi đề')).toBeVisible();
 
-  // Switch preset to "Thi thử tính giờ" and verify payload on save
-  const timedPreset = within(modal).getByRole('button', { name: /Thi thử tính giờ/ });
-  fireEvent.click(timedPreset);
-  expect(timedPreset).toHaveAttribute('aria-pressed', 'true');
+  // Configure timed exam fields directly and verify payload on save
+  selectCustomOption(within(modal).getByLabelText('Cách bốc câu'), 'Bốc mới mỗi lượt');
+  selectCustomOption(within(modal).getByLabelText('Chế độ làm bài'), 'Kiểm tra (chấm sau khi nộp)');
+  fireEvent.change(within(modal).getByLabelText('Thời lượng (phút)'), { target: { value: '30' } });
+  fireEvent.click(within(modal).getByLabelText('Đảo thứ tự câu hỏi'));
+  fireEvent.click(within(modal).getByLabelText('Đảo thứ tự lựa chọn'));
   fireEvent.change(within(modal).getByLabelText('Tiêu đề đề'), { target: { value: 'Đề thi thử 30p' } });
   fireEvent.click(within(modal).getByRole('button', { name: 'Lưu nháp' }));
 
@@ -497,13 +497,11 @@ test('ExamList deletes exam via confirmation modal and opens centered edit modal
   expect(editModal).toHaveClass('modal-editor');
   expect(editModal.closest('.modal-drawer')).toBeNull();
   expect(editModal.closest('.modal-dialog')).toBeInTheDocument();
-  // Custom draw_mode 'fixed' auto-expands "Tùy chỉnh nâng cao"
+  // Configuration fields are always visible in edit modal (no accordion)
   await waitFor(() => {
-    expect(within(editModal).getByRole('button', { name: 'Tùy chỉnh nâng cao' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
+    expect(within(editModal).getByLabelText('Cách bốc câu')).toBeVisible();
   });
+  expect(within(editModal).queryByRole('button', { name: 'Tùy chỉnh nâng cao' })).not.toBeInTheDocument();
   // Unmodified modal closes directly without confirmation
   fireEvent.click(within(editModal).getByRole('button', { name: 'Hủy' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -553,7 +551,6 @@ test('ExamBuilder maintains sequential heading levels standalone (h1 -> h2) and 
   );
 
   expect(await screen.findByRole('heading', { level: 1, name: 'Đề kiểm tra heading' })).toBeInTheDocument();
-  expect(screen.getByRole('heading', { level: 2, name: 'Chọn nhanh chế độ' })).toBeInTheDocument();
   expect(screen.getByRole('heading', { level: 2, name: 'Đảo thứ tự & Hiển thị kết quả' })).toBeInTheDocument();
   selectCustomOption(screen.getByLabelText('Phạm vi đề'), 'Đề trộn');
   expect(screen.getByRole('heading', { level: 2, name: 'Phân bổ đề trộn' })).toBeInTheDocument();
@@ -565,7 +562,6 @@ test('ExamBuilder maintains sequential heading levels standalone (h1 -> h2) and 
       <ExamBuilder bankId={BANK_ID} bank={bank} inDrawer />
     </MemoryRouter>,
   );
-  expect(screen.getByRole('heading', { level: 3, name: 'Chọn nhanh chế độ' })).toBeInTheDocument();
   expect(screen.getByRole('heading', { level: 3, name: 'Đảo thứ tự & Hiển thị kết quả' })).toBeInTheDocument();
 });
 
@@ -593,29 +589,22 @@ test('ExamBuilder manages repeat_wrong_in_round across presets, non_repeating ch
     </MemoryRouter>,
   );
 
-  // Default preset "Tự ôn tập" enables repeat_wrong_in_round
-  const practiceBtn = screen.getByRole('button', { name: /Tự ôn tập/ });
-  const timedBtn = screen.getByRole('button', { name: /Thi thử tính giờ/ });
-  expect(practiceBtn).toHaveAttribute('aria-pressed', 'true');
-
-  fireEvent.click(screen.getByRole('button', { name: 'Tùy chỉnh nâng cao' }));
+  // Default drawMode "non_repeating" renders repeat_wrong_in_round checked directly without accordion
   const repeatCheckbox = screen.getByLabelText(/Giữ lại câu sai\/bỏ trống trong vòng ôn/i);
   expect(repeatCheckbox).toBeChecked();
 
-  // Switching to "Thi thử tính giờ" sets drawMode to per_attempt (hides checkbox) and repeat_wrong_in_round=false
-  fireEvent.click(timedBtn);
-  expect(timedBtn).toHaveAttribute('aria-pressed', 'true');
+  // Switching drawMode to per_attempt hides checkbox
+  selectCustomOption(screen.getByLabelText('Cách bốc câu'), 'Bốc mới mỗi lượt');
   expect(screen.queryByLabelText(/Giữ lại câu sai\/bỏ trống trong vòng ôn/i)).not.toBeInTheDocument();
 
-  // Switching back to "Tự ôn tập" restores checkbox as checked
-  fireEvent.click(practiceBtn);
+  // Switching back to non_repeating restores checkbox as checked
+  selectCustomOption(screen.getByLabelText('Cách bốc câu'), 'Không lặp câu giữa các lượt');
   const restoredCheckbox = screen.getByLabelText(/Giữ lại câu sai\/bỏ trống trong vòng ôn/i);
   expect(restoredCheckbox).toBeChecked();
 
-  // Unchecking checkbox sends repeat_wrong_in_round=false and clears practice preset highlight
+  // Unchecking and re-checking checkbox works before save
   fireEvent.click(restoredCheckbox);
   expect(restoredCheckbox).not.toBeChecked();
-  expect(practiceBtn).toHaveAttribute('aria-pressed', 'false');
 
   // Re-check and save
   fireEvent.click(restoredCheckbox);

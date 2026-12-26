@@ -196,8 +196,8 @@ test('displays bank_position instead of source_number and updates all shifted la
   );
 
   await screen.findByRole('button', { name: 'Sửa Câu 7' });
-  expect(screen.getByText('Số trong tài liệu: 6')).toBeInTheDocument();
-  expect(screen.getByText('Số trong tài liệu: 7')).toBeInTheDocument();
+  expect(screen.queryByText(/Số trong tài liệu/)).not.toBeInTheDocument();
+  expect(document.querySelector('.q-source')).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: 'Sửa Câu 7' }));
   const drawer = screen.getByRole('dialog');
@@ -216,12 +216,14 @@ test('displays bank_position instead of source_number and updates all shifted la
     expect(within(drawer).getByRole('heading', { level: 2, name: 'Chỉnh sửa Câu 6' })).toBeInTheDocument();
     expect(within(drawer).getByRole('heading', { level: 3, name: 'Chỉnh sửa Câu 6' })).toBeInTheDocument();
   });
-  // Card labels use updated bank_position (6 and 7) while preserving source_number metadata (7 and 6)
+  // Card labels use updated bank_position (6 and 7) without displaying source_number label
   const cards = document.querySelectorAll('.q-doc-card');
   expect(cards[0].querySelector('.q-num')).toHaveTextContent('Câu 6');
-  expect(cards[0].querySelector('.q-source')).toHaveTextContent('Số trong tài liệu: 7');
+  expect(cards[0]).toHaveTextContent('Câu gốc 7');
+  expect(cards[0].querySelector('.q-source')).toBeNull();
   expect(cards[1].querySelector('.q-num')).toHaveTextContent('Câu 7');
-  expect(cards[1].querySelector('.q-source')).toHaveTextContent('Số trong tài liệu: 6');
+  expect(cards[1]).toHaveTextContent('Câu gốc 6');
+  expect(cards[1].querySelector('.q-source')).toBeNull();
 });
 
 test('quick-delete button on question card deletes without opening drawer and renumbers continuously', async () => {

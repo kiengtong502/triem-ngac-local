@@ -10,14 +10,13 @@ import {
   FileText,
   Image as ImageIcon,
   Layers,
-  Merge,
   PanelRight,
   Plus,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
-import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   useCallback,
   useEffect,
@@ -32,6 +31,7 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, ApiError, createRequestId } from '../../api/client';
 import type { components } from '../../api/types';
+import { setBankBreadcrumbTitle } from '../../components/AppShell';
 import Modal from '../../components/Modal';
 import QuestionImages, { ownerImageUrl } from '../../components/QuestionImages';
 import Select from '../../components/Select';
@@ -56,8 +56,6 @@ type ImportStatus = components['schemas']['ImportStatus'];
 type QuestionDraft = components['schemas']['QuestionDraft'];
 type QuestionPage = components['schemas']['QuestionPage'];
 type QuestionPosition = components['schemas']['QuestionPosition'];
-type RestructureRequest = components['schemas']['RestructureRequest'];
-type RestructureResult = components['schemas']['RestructureResult'];
 type SourceRef = components['schemas']['SourceRef'];
 type UpdateBank = components['schemas']['UpdateBank'];
 type UpdateChapter = components['schemas']['UpdateChapter'];
@@ -78,14 +76,62 @@ function parseTabParam(raw: string | null): WorkspaceTab | null {
   return VALID_TABS.has(raw as WorkspaceTab) ? (raw as WorkspaceTab) : null;
 }
 
-interface ReplacementFormRow {
-  id: string;
-  chapterId: string;
-  stem: string;
-  choicesText: string;
+const PAGE_SIZE = 50;
+const SEARCH_INDEX_PAGE_SIZE = 100;
+const MAX_SEARCH_SUGGESTIONS = 8;
+const HIGHLIGHT_DURATION_MS = 2000;
+
+export function parseQuestionNumberQuery(raw: string): number | null {
+  const match = raw.trim().match(/^(?:câu\s*|#)?(\d+)$/i);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
 }
 
-const PAGE_SIZE = 50;
+type QuestionSearchIndex = {
+  key: string;
+  items: QuestionDraft[];
+};
+
+type QuestionSearchSuggestion = {
+  id: string;
+  kind: 'jump' | 'match';
+  questionId: string | null;
+  position: number;
+  listIndex: number;
+  targetPage: number;
+  targetOffset: number;
+  label: string;
+  snippet: string;
+};
+
+type PendingQuestionJump = {
+  questionId: string | null;
+  position: number;
+  offset: number;
+};
+
+function buildQuestionSnippet(question: QuestionDraft, maxLen = 88): string {
+  const text = runsToPlainText(question.stem).replace(/\s+/g, ' ').trim();
+  if (!text) return '(Chưa có đề bài)';
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function renderHighlightedText(text: string, needle: string) {
+  if (!needle) return text;
+  const lowerText = text.toLocaleLowerCase('vi');
+  const lowerNeedle = needle.toLocaleLowerCase('vi');
+  const idx = lowerText.indexOf(lowerNeedle);
+  if (idx < 0) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark>{text.slice(idx, idx + needle.length)}</mark>
+      {text.slice(idx + needle.length)}
+    </>
+  );
+}
 
 const BANK_CONTENT_EASE = [0.22, 1, 0.36, 1] as const;
 
@@ -159,6 +205,16 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
   const [chapterFilter, setChapterFilter] = useState<string>('');
   const [issueFilter, setIssueFilter] = useState<string>('');
   const [questionSearch, setQuestionSearch] = useState('');
+  const questionSearchInputRef = useRef<HTMLInputElement>(null);
+  const questionSearchWrapRef = useRef<HTMLDivElement>(null);
+  const [questionSuggestionsOpen, setQuestionSuggestionsOpen] = useState(false);
+  const [questionSuggestionIndex, setQuestionSuggestionIndex] = useState(-1);
+  const [searchIndex, setSearchIndex] = useState<QuestionSearchIndex | null>(null);
+  const [searchIndexLoading, setSearchIndexLoading] = useState(false);
+  const [highlightedQuestionId, setHighlightedQuestionId] = useState<string | null>(null);
+  const pendingJumpRef = useRef<PendingQuestionJump | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const [jumpNonce, setJumpNonce] = useState(0);
 
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(Boolean(requestedQuestionId));
@@ -182,7 +238,6 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
   const [pendingRegionTarget, setPendingRegionTarget] = useState<PdfRegionTarget | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chapterError, setChapterError] = useState<string | null>(null);
-  const [restructureError, setRestructureError] = useState<string | null>(null);
 
   // More menu popover
   const [moreMenuTrigger, setMoreMenuTrigger] = useState<HTMLButtonElement | null>(null);
@@ -191,7 +246,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
 
   // enterRegion animation on chapter / issue / page switch only (tab bar stays stationary)
   const reducedMotion = useReducedMotion();
-  const bankPaneRef = useRef<HTMLElement>(null);
+  const questionRegionRef = useRef<HTMLDivElement>(null);
   const regionAnimRef = useRef<Animation | null>(null);
   const regionTriggerKey = `${chapterFilter}:${issueFilter}:${offset}`;
   const prevRegionKeyRef = useRef<string>(regionTriggerKey);
@@ -214,11 +269,6 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     '' | 'empty_only' | 'move_questions' | 'delete_questions'
   >('');
   const [chapterDeleteTarget, setChapterDeleteTarget] = useState('');
-
-  // Restructure (merge/split)
-  const [restructureOpen, setRestructureOpen] = useState(false);
-  const [restructureTargetIds, setRestructureTargetIds] = useState<string[]>([]);
-  const [replacements, setReplacements] = useState<ReplacementFormRow[]>([]);
 
   // Last operation id for quick Undo
   const [lastOperationId, setLastOperationId] = useState('');
@@ -251,6 +301,18 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     void loadBank();
     void loadImports();
   }, [loadBank, loadImports]);
+
+  useEffect(() => {
+    if (!bankId || !bank || bank.id !== bankId) return;
+    setBankBreadcrumbTitle(bankId, bank.title);
+  }, [bank, bankId]);
+
+  useEffect(() => {
+    if (!bankId) return;
+    return () => {
+      setBankBreadcrumbTitle(bankId, null);
+    };
+  }, [bankId]);
 
   useEffect(() => {
     if (!imagesOpen) return;
@@ -304,6 +366,21 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     }
   }, [requestedTab]);
 
+  // Ctrl+K / Cmd+K shortcut to focus question search
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (activeTab !== 'editor') return;
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+      const target = event.target as HTMLElement | null;
+      if (target && target.matches('input, textarea, select, [contenteditable]')) return;
+      if (drawerOpen || document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      questionSearchInputRef.current?.focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, drawerOpen]);
+
   useEffect(() => {
     void loadQuestions();
   }, [loadQuestions]);
@@ -313,7 +390,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     if (prevRegionKeyRef.current === regionTriggerKey) return;
     prevRegionKeyRef.current = regionTriggerKey;
     if (activeTab !== 'editor') return;
-    const target = bankPaneRef.current;
+    const target = questionRegionRef.current;
     if (!target || prefersReducedMotion() || typeof target.animate !== 'function') return;
     regionAnimRef.current?.cancel();
     const anim = target.animate(
@@ -401,9 +478,307 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     return map;
   }, [bank?.chapters]);
 
+  const parsedQuestionNumber = useMemo(
+    () => parseQuestionNumberQuery(questionSearch),
+    [questionSearch],
+  );
+
+  const searchIndexKey = `${bankId}:${chapterFilter}:${issueFilter}:${bank?.revision ?? 0}:${totalQuestions}`;
+  const hasFullLocalPage = offset === 0 && totalQuestions <= questions.length;
+  const isSearchIndexComplete =
+    hasFullLocalPage || searchIndex?.key === searchIndexKey;
+  const activeSearchItems = useMemo(() => {
+    if (hasFullLocalPage) return questions;
+    if (searchIndex?.key === searchIndexKey) return searchIndex.items;
+    return questions;
+  }, [hasFullLocalPage, questions, searchIndex, searchIndexKey]);
+
+  // Lazy-fetch full list across all pages when user starts searching on multi-page banks
+  useEffect(() => {
+    if (!bankId || !questionSearch.trim() || totalQuestions === 0) {
+      setSearchIndexLoading(false);
+      return;
+    }
+    if (hasFullLocalPage || searchIndex?.key === searchIndexKey) {
+      setSearchIndexLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchIndexLoading(true);
+    void (async () => {
+      try {
+        const collected: QuestionDraft[] = [];
+        let nextOffset = 0;
+        let expectedTotal = totalQuestions;
+        while (nextOffset < expectedTotal) {
+          const search = new URLSearchParams();
+          search.set('offset', String(nextOffset));
+          search.set('limit', String(SEARCH_INDEX_PAGE_SIZE));
+          if (chapterFilter) search.set('chapter_id', chapterFilter);
+          if (issueFilter) search.set('issue_code', issueFilter);
+          const page = await api<QuestionPage>(
+            `/api/v1/banks/${bankId}/questions?${search.toString()}`,
+          );
+          if (cancelled) return;
+          if (page.items.length === 0) break;
+          collected.push(...page.items);
+          expectedTotal = page.total;
+          nextOffset += page.items.length;
+        }
+        if (!cancelled) {
+          setSearchIndex({ key: searchIndexKey, items: collected });
+        }
+      } catch {
+        // Fallback silently to current page items if lazy fetch fails
+      } finally {
+        if (!cancelled) {
+          setSearchIndexLoading(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    bankId,
+    questionSearch,
+    totalQuestions,
+    hasFullLocalPage,
+    searchIndex?.key,
+    searchIndexKey,
+    chapterFilter,
+    issueFilter,
+  ]);
+
+  // Outside click closes question search suggestions dropdown
+  useEffect(() => {
+    if (!questionSuggestionsOpen) return;
+    function onPointerDown(event: PointerEvent) {
+      if (!questionSearchWrapRef.current?.contains(event.target as Node)) {
+        setQuestionSuggestionsOpen(false);
+        setQuestionSuggestionIndex(-1);
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [questionSuggestionsOpen]);
+
+  // Clean up highlight timer on unmount
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Scroll & highlight jumped question once target page is rendered
+  useEffect(() => {
+    const pending = pendingJumpRef.current;
+    if (!pending || offset !== pending.offset) return;
+    const matchedQuestion =
+      (pending.questionId
+        ? questions.find((q) => q.id === pending.questionId)
+        : undefined) ??
+      questions.find(
+        (q, idx) => (q.bank_position ?? offset + idx + 1) === pending.position,
+      );
+    if (!matchedQuestion) return;
+    pendingJumpRef.current = null;
+    const card = questionRegionRef.current?.querySelector<HTMLElement>(
+      `[data-question="${matchedQuestion.id}"]`,
+    );
+    card?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    setHighlightedQuestionId(matchedQuestion.id);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedQuestionId((prev) =>
+        prev === matchedQuestion.id ? null : prev,
+      );
+      highlightTimerRef.current = null;
+    }, HIGHLIGHT_DURATION_MS);
+  }, [questions, offset, jumpNonce]);
+
+  const searchSuggestions = useMemo<QuestionSearchSuggestion[]>(() => {
+    const trimmed = questionSearch.trim();
+    if (!trimmed) return [];
+    const results: QuestionSearchSuggestion[] = [];
+    const seenIds = new Set<string>();
+    const hasFilter = Boolean(chapterFilter || issueFilter);
+    const listOffsetBase = isSearchIndexComplete ? 0 : offset;
+
+    if (parsedQuestionNumber !== null) {
+      const n = parsedQuestionNumber;
+      let directIdx = activeSearchItems.findIndex(
+        (item) => item.bank_position === n,
+      );
+      if (directIdx < 0 && isSearchIndexComplete && n <= activeSearchItems.length) {
+        directIdx = n - 1;
+      }
+      if (directIdx < 0 && !isSearchIndexComplete) {
+        directIdx = activeSearchItems.findIndex(
+          (item, i) => (item.bank_position ?? offset + i + 1) === n,
+        );
+      }
+
+      if (directIdx >= 0) {
+        const item = activeSearchItems[directIdx];
+        const listIndex = listOffsetBase + directIdx;
+        const pos = item.bank_position ?? listIndex + 1;
+        const targetOffset = Math.floor(listIndex / PAGE_SIZE) * PAGE_SIZE;
+        const targetPage = Math.floor(listIndex / PAGE_SIZE) + 1;
+        seenIds.add(item.id);
+        results.push({
+          id: `jump-${item.id}`,
+          kind: 'jump',
+          questionId: item.id,
+          position: pos,
+          listIndex,
+          targetPage,
+          targetOffset,
+          label: `Đi tới Câu ${pos} · Trang ${targetPage}`,
+          snippet: buildQuestionSnippet(item),
+        });
+      } else if (!hasFilter && n <= totalQuestions) {
+        const listIndex = n - 1;
+        const targetOffset = Math.floor(listIndex / PAGE_SIZE) * PAGE_SIZE;
+        const targetPage = Math.floor(listIndex / PAGE_SIZE) + 1;
+        results.push({
+          id: `jump-pos-${n}`,
+          kind: 'jump',
+          questionId: null,
+          position: n,
+          listIndex,
+          targetPage,
+          targetOffset,
+          label: `Đi tới Câu ${n} · Trang ${targetPage}`,
+          snippet: searchIndexLoading ? 'Đang tải nội dung câu hỏi…' : '',
+        });
+      }
+
+      const numNeedle = String(n);
+      for (let i = 0; i < activeSearchItems.length && results.length < MAX_SEARCH_SUGGESTIONS; i++) {
+        const item = activeSearchItems[i];
+        if (seenIds.has(item.id)) continue;
+        const stem = runsToPlainText(item.stem).toLocaleLowerCase('vi');
+        const choiceMatch = item.choices.some((c) =>
+          runsToPlainText(c.content).toLocaleLowerCase('vi').includes(numNeedle),
+        );
+        if (!stem.includes(numNeedle) && !choiceMatch) continue;
+        const listIndex = listOffsetBase + i;
+        const pos = item.bank_position ?? listIndex + 1;
+        const targetOffset = Math.floor(listIndex / PAGE_SIZE) * PAGE_SIZE;
+        const targetPage = Math.floor(listIndex / PAGE_SIZE) + 1;
+        seenIds.add(item.id);
+        results.push({
+          id: `match-${item.id}`,
+          kind: 'match',
+          questionId: item.id,
+          position: pos,
+          listIndex,
+          targetPage,
+          targetOffset,
+          label: `Câu ${pos} · Trang ${targetPage}`,
+          snippet: buildQuestionSnippet(item),
+        });
+      }
+      return results;
+    }
+
+    const needle = trimmed.toLocaleLowerCase('vi');
+    for (let i = 0; i < activeSearchItems.length && results.length < MAX_SEARCH_SUGGESTIONS; i++) {
+      const item = activeSearchItems[i];
+      const stem = runsToPlainText(item.stem).toLocaleLowerCase('vi');
+      const choiceMatch = item.choices.some((c) =>
+        runsToPlainText(c.content).toLocaleLowerCase('vi').includes(needle),
+      );
+      if (!stem.includes(needle) && !choiceMatch) continue;
+      const listIndex = listOffsetBase + i;
+      const pos = item.bank_position ?? listIndex + 1;
+      const targetOffset = Math.floor(listIndex / PAGE_SIZE) * PAGE_SIZE;
+      const targetPage = Math.floor(listIndex / PAGE_SIZE) + 1;
+      results.push({
+        id: `match-${item.id}`,
+        kind: 'match',
+        questionId: item.id,
+        position: pos,
+        listIndex,
+        targetPage,
+        targetOffset,
+        label: `Câu ${pos} · Trang ${targetPage}`,
+        snippet: buildQuestionSnippet(item),
+      });
+    }
+    return results;
+  }, [
+    questionSearch,
+    parsedQuestionNumber,
+    activeSearchItems,
+    isSearchIndexComplete,
+    offset,
+    chapterFilter,
+    issueFilter,
+    totalQuestions,
+    searchIndexLoading,
+  ]);
+
+  function jumpToQuestion(target: QuestionSearchSuggestion) {
+    if (!mayDiscard() || structurePending) return;
+    setQuestionSuggestionsOpen(false);
+    setQuestionSuggestionIndex(-1);
+    setQuestionSearch('');
+    pendingJumpRef.current = {
+      questionId: target.questionId,
+      position: target.position,
+      offset: target.targetOffset,
+    };
+    setJumpNonce((n) => n + 1);
+    if (offset !== target.targetOffset) {
+      setOffset(target.targetOffset);
+    }
+  }
+
+  function handleQuestionSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (
+      (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+      searchSuggestions.length > 0
+    ) {
+      event.preventDefault();
+      setQuestionSuggestionsOpen(true);
+      setQuestionSuggestionIndex((prev) => {
+        if (prev < 0) return event.key === 'ArrowDown' ? 0 : searchSuggestions.length - 1;
+        return (
+          (prev + (event.key === 'ArrowDown' ? 1 : -1) + searchSuggestions.length) %
+          searchSuggestions.length
+        );
+      });
+      return;
+    }
+    if (event.key === 'Enter') {
+      const chosen =
+        questionSuggestionIndex >= 0 && searchSuggestions[questionSuggestionIndex]
+          ? searchSuggestions[questionSuggestionIndex]
+          : parsedQuestionNumber !== null && searchSuggestions[0]
+            ? searchSuggestions[0]
+            : null;
+      if (chosen) {
+        event.preventDefault();
+        jumpToQuestion(chosen);
+      }
+      return;
+    }
+    if (event.key === 'Escape') {
+      setQuestionSuggestionsOpen(false);
+      setQuestionSuggestionIndex(-1);
+    }
+  }
+
   const visibleQuestions = useMemo(() => {
-    const needle = questionSearch.trim().toLocaleLowerCase('vi');
-    if (!needle) return questions;
+    const trimmed = questionSearch.trim();
+    if (!trimmed || parsedQuestionNumber !== null) return questions;
+    const needle = trimmed.toLocaleLowerCase('vi');
     return questions.filter((q) => {
       const stem = runsToPlainText(q.stem).toLocaleLowerCase('vi');
       const choiceMatch = q.choices.some((c) =>
@@ -411,7 +786,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
       );
       return stem.includes(needle) || choiceMatch;
     });
-  }, [questions, questionSearch]);
+  }, [questions, questionSearch, parsedQuestionNumber]);
 
   function mayDiscard(): boolean {
     return (
@@ -912,93 +1287,6 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     }
   }
 
-  function openRestructureForm() {
-    if (!bank) return;
-    setRestructureError(null);
-    const initialIds = selectedQuestion ? [selectedQuestion.id] : [];
-    setRestructureTargetIds(initialIds);
-    setReplacements([
-      {
-        id: createRequestId(),
-        chapterId: selectedQuestion?.chapter_id ?? bank.chapters[0]?.id ?? '',
-        stem: selectedQuestion ? runsToPlainText(selectedQuestion.stem) : '',
-        choicesText: selectedQuestion
-          ? selectedQuestion.choices.map((c) => runsToPlainText(c.content)).join('\n')
-          : 'Lựa chọn 1\nLựa chọn 2',
-      },
-    ]);
-    setRestructureOpen(true);
-  }
-
-  async function handleSubmitRestructure(event: FormEvent) {
-    event.preventDefault();
-    setRestructureError(null);
-    if (!bank || restructureTargetIds.length === 0 || replacements.length === 0) {
-      setRestructureError('Vui lòng chọn ít nhất một câu hỏi cần gộp/tách và nhập câu thay thế.');
-      return;
-    }
-
-    const originals = deepLinkedQuestion ? [...questions, deepLinkedQuestion] : questions;
-    if (
-      originals.some(
-        (q) =>
-          restructureTargetIds.includes(q.id) &&
-          (q.stem_images?.length || q.choices.some((choice) => choice.images?.length)),
-      )
-    ) {
-      setRestructureError(
-        'Chưa hỗ trợ gộp hoặc tách câu hỏi có ảnh tại đây. Các câu hỏi gốc và ảnh vẫn được giữ nguyên; hãy dùng trình biên tập câu hỏi để chỉnh sửa.',
-      );
-      return;
-    }
-
-    const preservedRefs = questions
-      .filter((q) => restructureTargetIds.includes(q.id))
-      .flatMap((q) => [
-        ...(q.source_refs ?? []),
-        ...q.choices.flatMap((c) => c.source_refs ?? []),
-      ]);
-    const payload: RestructureRequest = {
-      bank_revision: bank.revision,
-      question_ids: restructureTargetIds,
-      source_block_ids: [],
-      replacements: replacements.map((row, idx) => ({
-        id: createRequestId(),
-        chapter_id: row.chapterId || bank.chapters[0]?.id || '',
-        source_number: null,
-        stem: plainTextToRuns(row.stem.trim()),
-        choices: row.choicesText
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .map((line) => ({
-            id: createRequestId(),
-            content: plainTextToRuns(line),
-            source_refs: [],
-          })),
-        choice_format_decisions: {},
-        correct_choice_id: null,
-        explanation: [],
-        source_refs: idx === 0 ? preservedRefs : [],
-        answer_evidence: [],
-        issues: [],
-        revision: 1,
-      })),
-    };
-
-    try {
-      await api<RestructureResult>(`/api/v1/banks/${bank.id}/restructure`, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      setRestructureOpen(false);
-      await loadBank();
-      await loadQuestions();
-    } catch (err: unknown) {
-      setRestructureError(err instanceof ApiError ? err.message : 'Không thể gộp/tách câu hỏi.');
-    }
-  }
-
   function toggleMoreMenu(event: ReactMouseEvent<HTMLButtonElement>) {
     const trigger = event.currentTarget;
     setMoreMenuTrigger((prev) => (prev ? null : trigger));
@@ -1118,7 +1406,9 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     ease: BANK_CONTENT_EASE,
   };
 
-  const isFiltered = Boolean(questionSearch.trim() || chapterFilter || issueFilter);
+  const isFiltered = Boolean(
+    (questionSearch.trim() && parsedQuestionNumber === null) || chapterFilter || issueFilter,
+  );
 
   return (
     <div className="stack">
@@ -1213,20 +1503,6 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
             <FileText size={18} strokeWidth={1.75} aria-hidden="true" />
             <span>Mở tài liệu gốc</span>
           </button>
-          <button
-            type="button"
-            className="menu-item"
-            role="menuitem"
-            onClick={() => {
-              closeMoreMenu(false);
-              openRestructureForm();
-            }}
-            onFocus={(e) => moveHighlight(e.currentTarget)}
-            onPointerEnter={(e) => moveHighlight(e.currentTarget)}
-          >
-            <Merge size={18} strokeWidth={1.75} aria-hidden="true" />
-            <span>Gộp / tách câu hỏi</span>
-          </button>
           {hasImageTray && (
             <button
               type="button"
@@ -1262,111 +1538,128 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
       )}
 
       {/* Sub-tabs */}
-      <LayoutGroup id="review-main-tabs">
-        <nav className="bank-tabs" role="tablist" aria-label="Khu vực làm việc">
-          <button
-            type="button"
-            role="tab"
-            className="seg-btn"
-            aria-selected={view === 'questions'}
-            onClick={() => handleSelectTab('editor')}
-          >
-            {view === 'questions' && (
-              <motion.span
-                layoutId="review-main-tab-indicator"
-                className="seg-indicator seg-indicator-pill"
-                transition={segTransition}
-                aria-hidden="true"
-              />
-            )}
-            <span className="seg-label">Câu hỏi</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="seg-btn"
-            aria-selected={view === 'flow'}
-            onClick={() => handleSelectTab(view === 'flow' ? activeTab : 'import')}
-          >
-            {view === 'flow' && (
-              <motion.span
-                layoutId="review-main-tab-indicator"
-                className="seg-indicator seg-indicator-pill"
-                transition={segTransition}
-                aria-hidden="true"
-              />
-            )}
-            <span className="seg-label">Nhập &amp; Ghép đáp án</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="seg-btn"
-            aria-selected={view === 'unclassified'}
-            onClick={() => handleSelectTab('unclassified')}
-          >
-            {view === 'unclassified' && (
-              <motion.span
-                layoutId="review-main-tab-indicator"
-                className="seg-indicator seg-indicator-pill"
-                transition={segTransition}
-                aria-hidden="true"
-              />
-            )}
-            <span className="seg-label">Chưa phân loại</span>
-          </button>
-          {hasImageTray && (
+      <div className="bank-tabs-row">
+        <LayoutGroup id="review-main-tabs">
+          <nav className="bank-tabs" role="tablist" aria-label="Khu vực làm việc">
             <button
               type="button"
-              className="btn btn-sm"
-              style={{ marginLeft: 'auto' }}
-              aria-expanded={imagesOpen}
-              onClick={() => setImagesOpen((v) => !v)}
+              role="tab"
+              className="seg-btn"
+              aria-selected={view === 'questions'}
+              onClick={() => handleSelectTab('editor')}
             >
-              <ImageIcon size={15} strokeWidth={1.75} aria-hidden="true" />
-              {imagesOpen ? 'Đóng khay ảnh' : 'Ảnh từ tài liệu'}
-            </button>
-          )}
-        </nav>
-      </LayoutGroup>
-
-      {/* Inline image tray when drawer is closed (when drawer is open, tray renders inside drawer so editor never unmounts) */}
-      {imagesOpen && !drawerOpen && (
-        <aside className="surface stack" aria-label="Khay rà ảnh">
-          {imageJobs.length > 0 ? (
-            <>
-              <label className="field" style={{ maxWidth: 360 }}>
-                Nguồn nhập
-                <Select
-                  className="select"
-                  value={imageImportId}
-                  onChange={(value) => setImageImportId(value)}
-                  options={imageJobs.map((j) => ({
-                    value: j.id,
-                    label: j.filename ?? 'Tệp đã nhập',
-                  }))}
-                />
-              </label>
-              {imageImportId && (
-                <ImportedImageReview
-                  key={imageImportId}
-                  bankId={bankId}
-                  importId={imageImportId}
-                  dirty={editorDirty}
-                  initialRegionTarget={pendingRegionTarget}
+              {view === 'questions' && (
+                <motion.span
+                  layoutId="review-main-tab-indicator"
+                  className="seg-indicator seg-indicator-pill"
+                  transition={segTransition}
+                  aria-hidden="true"
                 />
               )}
-            </>
-          ) : (
-            <p className="muted" style={{ margin: 0 }}>
-              Chưa có tài liệu nào được nhập vào bộ này.
-            </p>
-          )}
-        </aside>
-      )}
+              <span className="seg-label">Câu hỏi</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="seg-btn"
+              aria-selected={view === 'flow'}
+              onClick={() => handleSelectTab(view === 'flow' ? activeTab : 'import')}
+            >
+              {view === 'flow' && (
+                <motion.span
+                  layoutId="review-main-tab-indicator"
+                  className="seg-indicator seg-indicator-pill"
+                  transition={segTransition}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="seg-label">Nhập &amp; Ghép đáp án</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="seg-btn"
+              aria-selected={view === 'unclassified'}
+              onClick={() => handleSelectTab('unclassified')}
+            >
+              {view === 'unclassified' && (
+                <motion.span
+                  layoutId="review-main-tab-indicator"
+                  className="seg-indicator seg-indicator-pill"
+                  transition={segTransition}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="seg-label">Chưa phân loại</span>
+            </button>
+          </nav>
+        </LayoutGroup>
+        {hasImageTray && (
+          <button
+            type="button"
+            className="btn bank-tabs-action"
+            aria-expanded={imagesOpen}
+            onClick={() => setImagesOpen((v) => !v)}
+          >
+            <ImageIcon size={16} strokeWidth={1.75} aria-hidden="true" />
+            {imagesOpen ? 'Đóng khay ảnh' : 'Ảnh từ tài liệu'}
+          </button>
+        )}
+      </div>
+
+      {/* Inline image tray when drawer is closed (when drawer is open, tray renders inside drawer so editor never unmounts) */}
+      <AnimatePresence initial={false}>
+        {imagesOpen && !drawerOpen && (
+          <motion.div
+            key="inline-image-tray"
+            initial={reducedMotion ? false : { opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+            transition={{ duration: reducedMotion ? 0 : 0.2, ease: BANK_CONTENT_EASE }}
+          >
+            <aside className="surface stack" aria-label="Khay rà ảnh">
+              <div className="section-head" style={{ margin: 0 }}>
+                <div>
+                  <h2>Ảnh từ tài liệu</h2>
+                </div>
+              </div>
+              {imageJobs.length > 0 ? (
+                <>
+                  <label className="field" style={{ maxWidth: 360 }}>
+                    Nguồn nhập
+                    <Select
+                      className="select"
+                      value={imageImportId}
+                      onChange={(value) => setImageImportId(value)}
+                      options={imageJobs.map((j) => ({
+                        value: j.id,
+                        label: j.filename ?? 'Tệp đã nhập',
+                      }))}
+                    />
+                  </label>
+                  {imageImportId && (
+                    <ImportedImageReview
+                      key={imageImportId}
+                      bankId={bankId}
+                      importId={imageImportId}
+                      dirty={editorDirty}
+                      initialRegionTarget={pendingRegionTarget}
+                      hideHeading
+                    />
+                  )}
+                </>
+              ) : (
+                <p className="muted" style={{ margin: 0 }}>
+                  Chưa có tài liệu nào được nhập vào bộ này.
+                </p>
+              )}
+            </aside>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Region content */}
-      <section ref={bankPaneRef} id="bank-pane" aria-label="Nội dung bộ câu hỏi">
+      <section id="bank-pane" aria-label="Nội dung bộ câu hỏi">
         {view === 'questions' && (
           <motion.div
             key="editor"
@@ -1377,24 +1670,108 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
           >
             <div className="question-tools">
               <div className="actions question-tools-filters">
-                <div className="search-box">
-                  <Search size={16} strokeWidth={1.75} aria-hidden="true" />
-                  <input
-                    id="question-search"
-                    aria-label="Tìm câu hỏi trong bộ"
-                    placeholder="Tìm nội dung câu hỏi…"
-                    value={questionSearch}
-                    onChange={(e) => setQuestionSearch(e.target.value)}
-                  />
-                  {questionSearch && (
-                    <button
-                      type="button"
-                      className="search-clear"
-                      aria-label="Xóa tìm kiếm câu hỏi"
-                      onClick={() => setQuestionSearch('')}
+                <div ref={questionSearchWrapRef} className="question-search-wrap">
+                  <div className="search-box">
+                    <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <input
+                      ref={questionSearchInputRef}
+                      id="question-search"
+                      role="combobox"
+                      aria-expanded={questionSuggestionsOpen && Boolean(questionSearch.trim())}
+                      aria-controls="question-search-suggestions"
+                      aria-autocomplete="list"
+                      aria-activedescendant={
+                        questionSuggestionsOpen &&
+                        questionSuggestionIndex >= 0 &&
+                        searchSuggestions[questionSuggestionIndex]
+                          ? `q-suggestion-${searchSuggestions[questionSuggestionIndex].id}`
+                          : undefined
+                      }
+                      autoComplete="off"
+                      aria-label="Tìm câu hỏi trong bộ"
+                      placeholder="Tìm nội dung hoặc số câu…"
+                      value={questionSearch}
+                      onFocus={() => {
+                        if (questionSearch.trim()) setQuestionSuggestionsOpen(true);
+                      }}
+                      onChange={(e) => {
+                        const nextValue = e.target.value;
+                        setQuestionSearch(nextValue);
+                        const hasText = Boolean(nextValue.trim());
+                        setQuestionSuggestionsOpen(hasText);
+                        setQuestionSuggestionIndex(
+                          hasText && parseQuestionNumberQuery(nextValue) !== null ? 0 : -1,
+                        );
+                      }}
+                      onKeyDown={handleQuestionSearchKeyDown}
+                    />
+                    {questionSearch ? (
+                      <button
+                        type="button"
+                        className="search-clear"
+                        aria-label="Xóa tìm kiếm câu hỏi"
+                        onClick={() => {
+                          setQuestionSearch('');
+                          setQuestionSuggestionsOpen(false);
+                          setQuestionSuggestionIndex(-1);
+                          questionSearchInputRef.current?.focus();
+                        }}
+                      >
+                        <X size={15} strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    ) : (
+                      <kbd className="kbd">Ctrl K</kbd>
+                    )}
+                  </div>
+
+                  {questionSuggestionsOpen && questionSearch.trim() && (
+                    <div
+                      id="question-search-suggestions"
+                      className="search-results question-search-results"
+                      role="listbox"
+                      aria-label="Gợi ý câu hỏi"
                     >
-                      <X size={15} strokeWidth={1.75} aria-hidden="true" />
-                    </button>
+                      {searchSuggestions.length > 0 ? (
+                        searchSuggestions.map((item, idx) => {
+                          const highlightNeedle =
+                            parsedQuestionNumber !== null
+                              ? item.kind === 'match'
+                                ? String(parsedQuestionNumber)
+                                : ''
+                              : questionSearch.trim();
+                          return (
+                            <div
+                              key={item.id}
+                              id={`q-suggestion-${item.id}`}
+                              role="option"
+                              className="search-option q-search-option"
+                              aria-selected={idx === questionSuggestionIndex}
+                              onPointerEnter={() => setQuestionSuggestionIndex(idx)}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => jumpToQuestion(item)}
+                            >
+                              <div className="q-search-option-body">
+                                <span className="q-search-option-title tabular">
+                                  {item.label}
+                                </span>
+                                {item.snippet && (
+                                  <span className="q-search-option-snippet">
+                                    {renderHighlightedText(item.snippet, highlightNeedle)}
+                                  </span>
+                                )}
+                              </div>
+                              <kbd>↵</kbd>
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <div className="q-search-empty">
+                          {searchIndexLoading
+                            ? 'Đang tải danh sách câu hỏi…'
+                            : 'Không tìm thấy câu hỏi phù hợp.'}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -1406,6 +1783,9 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                   onChange={(value) => {
                     if (!mayDiscard() || structurePending) return;
                     setChapterFilter(value);
+                    setQuestionSuggestionsOpen(false);
+                    setQuestionSuggestionIndex(-1);
+                    pendingJumpRef.current = null;
                     setOffset(0);
                   }}
                   options={[
@@ -1425,6 +1805,9 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                   onChange={(value) => {
                     if (!mayDiscard() || structurePending) return;
                     setIssueFilter(value);
+                    setQuestionSuggestionsOpen(false);
+                    setQuestionSuggestionIndex(-1);
+                    pendingJumpRef.current = null;
                     setOffset(0);
                   }}
                   options={[
@@ -1438,10 +1821,6 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
               </div>
 
               <div className="actions question-tools-actions">
-                <button type="button" className="btn" onClick={openRestructureForm}>
-                  <Merge size={16} strokeWidth={1.75} aria-hidden="true" />
-                  Gộp / tách câu hỏi
-                </button>
                 <button
                   type="button"
                   className="btn btn-primary"
@@ -1454,6 +1833,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
               </div>
             </div>
 
+            <div ref={questionRegionRef} className="stack">
             {structureError && !drawerOpen && !deletingQuestion && (
               <OperationError message={structureError} />
             )}
@@ -1461,7 +1841,11 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
             <p className="field-hint tabular" style={{ margin: 0 }}>
               Hiện {visibleQuestions.length}/{totalQuestions} câu
               {questionSearch.trim() && totalQuestions > questions.length
-                ? ` · đang tìm trên ${questions.length} câu của trang hiện tại`
+                ? searchIndexLoading
+                  ? ' · đang tải toàn bộ câu để tìm…'
+                  : isSearchIndexComplete
+                    ? ` · đã quét ${activeSearchItems.length} câu ở mọi trang`
+                    : ` · đang tìm trên ${questions.length} câu của trang hiện tại`
                 : ''}
             </p>
 
@@ -1533,10 +1917,14 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                 {visibleQuestions.map((q, idx) => {
                   const listIdx = questions.indexOf(q);
                   const displayNumber = q.bank_position ?? offset + (listIdx >= 0 ? listIdx : idx) + 1;
+                  const docId = q.source_refs?.[0]?.document_id;
+                  const sourceFilename =
+                    (docId ? bank?.sources?.find((s) => s.id === docId)?.filename : undefined) ??
+                    bank?.sources?.[0]?.filename;
                   return (
                   <article
                     key={q.id}
-                    className="q-doc-card"
+                    className={`q-doc-card${highlightedQuestionId === q.id ? ' q-doc-card-highlight' : ''}`}
                     data-question={q.id}
                   >
                     <div className="q-doc-top">
@@ -1554,6 +1942,14 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                         />
                       </div>
                       <div className="q-doc-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          title={sourceFilename}
+                          onClick={() => openSourceForQuestion(q)}
+                        >
+                          Đối chiếu nguồn
+                        </button>
                         <button
                           type="button"
                           className="btn btn-sm"
@@ -1657,27 +2053,12 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                         </div>
                       </div>
                     )}
-
-                    <div className="actions">
-                      <span className="muted" style={{ fontSize: 12 }}>
-                        {chapterMap.get(q.chapter_id) ?? 'Chương'}
-                      </span>
-                      <span className="q-source">
-                        Số trong tài liệu: {q.source_number ?? 'Không có'}
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => openSourceForQuestion(q)}
-                      >
-                        Đối chiếu nguồn
-                      </button>
-                    </div>
                   </article>
                   );
                 })}
               </div>
             )}
+            </div>
 
             {totalQuestions > PAGE_SIZE && (
               <LayoutGroup id="review-pagination">
@@ -1989,39 +2370,55 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
             </div>
           )}
 
-          {imagesOpen && (
-            <aside className="surface stack" aria-label="Khay rà ảnh">
-              {imageJobs.length > 0 ? (
-                <>
-                  <label className="field">
-                    Nguồn nhập
-                    <Select
-                      className="select"
-                      value={imageImportId}
-                      onChange={(value) => setImageImportId(value)}
-                      options={imageJobs.map((j) => ({
-                        value: j.id,
-                        label: j.filename ?? 'Tệp đã nhập',
-                      }))}
-                    />
-                  </label>
-                  {imageImportId && (
-                    <ImportedImageReview
-                      key={imageImportId}
-                      bankId={bankId}
-                      importId={imageImportId}
-                      dirty={editorDirty}
-                      initialRegionTarget={pendingRegionTarget}
-                    />
+          <AnimatePresence initial={false}>
+            {imagesOpen && (
+              <motion.div
+                key="drawer-image-tray"
+                initial={reducedMotion ? false : { opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+                transition={{ duration: reducedMotion ? 0 : 0.2, ease: BANK_CONTENT_EASE }}
+              >
+                <aside className="surface stack" aria-label="Khay rà ảnh">
+                  <div className="section-head" style={{ margin: 0 }}>
+                    <div>
+                      <h2>Ảnh từ tài liệu</h2>
+                    </div>
+                  </div>
+                  {imageJobs.length > 0 ? (
+                    <>
+                      <label className="field">
+                        Nguồn nhập
+                        <Select
+                          className="select"
+                          value={imageImportId}
+                          onChange={(value) => setImageImportId(value)}
+                          options={imageJobs.map((j) => ({
+                            value: j.id,
+                            label: j.filename ?? 'Tệp đã nhập',
+                          }))}
+                        />
+                      </label>
+                      {imageImportId && (
+                        <ImportedImageReview
+                          key={imageImportId}
+                          bankId={bankId}
+                          importId={imageImportId}
+                          dirty={editorDirty}
+                          initialRegionTarget={pendingRegionTarget}
+                          hideHeading
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <p className="muted" style={{ margin: 0 }}>
+                      Chưa có tài liệu nào được nhập vào bộ này.
+                    </p>
                   )}
-                </>
-              ) : (
-                <p className="muted" style={{ margin: 0 }}>
-                  Chưa có tài liệu nào được nhập vào bộ này.
-                </p>
-              )}
-            </aside>
-          )}
+                </aside>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           <fieldset className="structure-editor" disabled={structurePending}>
             <QuestionEditor
@@ -2171,35 +2568,33 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                     ? 'Chèn chương sau'
                     : 'Thêm chương mới'}
               </label>
-              <input
-                id="new-chapter-title"
-                className="input"
-                value={newChapterTitle}
-                onChange={(e) => setNewChapterTitle(e.target.value)}
-                placeholder="Nhập tên chương"
-              />
-            </div>
-            <div className="actions">
-              <button
-                type="submit"
-                className="btn btn-primary btn-sm"
-                disabled={structurePending}
-              >
-                Thêm chương
-              </button>
+              <div className="chapter-add-row">
+                <input
+                  id="new-chapter-title"
+                  className="input"
+                  value={newChapterTitle}
+                  onChange={(e) => setNewChapterTitle(e.target.value)}
+                  placeholder="Nhập tên chương"
+                />
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={structurePending}
+                >
+                  Thêm chương
+                </button>
+              </div>
             </div>
           </form>
 
           {bank.chapters.length > 0 && (
             <ul className="chapter-edit-list">
               {bank.chapters.map((chapter, index) => (
-                <li key={chapter.id} className="chapter-line">
-                  <div>
-                    <strong>
-                      {chapter.order}. {chapter.title}
-                    </strong>
-                  </div>
-                  <div className="actions structure-actions">
+                <li key={chapter.id} className="chapter-edit-item">
+                  <strong className="chapter-edit-title">
+                    {chapter.order}. {chapter.title}
+                  </strong>
+                  <div className="chapter-edit-actions">
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -2257,7 +2652,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                     </button>
                     <button
                       type="button"
-                      className="btn btn-sm btn-danger"
+                      className="btn btn-sm btn-danger chapter-edit-delete"
                       disabled={structurePending}
                       aria-label={`Xóa chương ${chapter.title}`}
                       onClick={() => void prepareChapterDelete(chapter)}
@@ -2421,121 +2816,6 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
               </button>
             </div>
           </div>
-        </Modal>
-      )}
-
-      {/* Restructure Modal */}
-      {restructureOpen && bank && (
-        <Modal title="Gộp / tách câu hỏi" onClose={() => setRestructureOpen(false)}>
-          {restructureError && <OperationError message={restructureError} />}
-          <form className="stack" onSubmit={handleSubmitRestructure}>
-            <div className="stack-sm">
-              <strong>Chọn câu hỏi cần gộp hoặc tách:</strong>
-              {questions.map((q, idx) => (
-                <label key={q.id} className="row">
-                  <input
-                    type="checkbox"
-                    checked={restructureTargetIds.includes(q.id)}
-                    onChange={(e) => {
-                      setRestructureTargetIds((prev) =>
-                        e.target.checked ? [...prev, q.id] : prev.filter((id) => id !== q.id),
-                      );
-                    }}
-                  />
-                  <span>
-                    Câu {q.bank_position ?? offset + idx + 1}: {runsToPlainText(q.stem).slice(0, 80)}
-                  </span>
-                </label>
-              ))}
-            </div>
-
-            <div className="stack-sm">
-              <div className="row-between">
-                <strong>Các câu hỏi thay thế ({replacements.length})</strong>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() =>
-                    setReplacements((prev) => [
-                      ...prev,
-                      {
-                        id: createRequestId(),
-                        chapterId: bank.chapters[0]?.id ?? '',
-                        stem: '',
-                        choicesText: 'Lựa chọn 1\nLựa chọn 2',
-                      },
-                    ])
-                  }
-                >
-                  Thêm câu tách mới
-                </button>
-              </div>
-
-              {replacements.map((row, idx) => (
-                <div key={row.id} className="preview-box stack-sm">
-                  <div className="row-between">
-                    <strong>Câu thay thế #{idx + 1}</strong>
-                    {replacements.length > 1 && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger"
-                        onClick={() =>
-                          setReplacements((prev) => prev.filter((item) => item.id !== row.id))
-                        }
-                      >
-                        Bỏ câu này
-                      </button>
-                    )}
-                  </div>
-                  <div className="field">
-                    <label htmlFor={`restructure-stem-${row.id}`}>Đề bài</label>
-                    <textarea
-                      id={`restructure-stem-${row.id}`}
-                      className="textarea"
-                      value={row.stem}
-                      onChange={(e) =>
-                        setReplacements((prev) =>
-                          prev.map((item) =>
-                            item.id === row.id ? { ...item, stem: e.target.value } : item,
-                          ),
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="field">
-                    <label htmlFor={`restructure-choices-${row.id}`}>
-                      Các lựa chọn (mỗi dòng một lựa chọn)
-                    </label>
-                    <textarea
-                      id={`restructure-choices-${row.id}`}
-                      className="textarea"
-                      value={row.choicesText}
-                      onChange={(e) =>
-                        setReplacements((prev) =>
-                          prev.map((item) =>
-                            item.id === row.id ? { ...item, choicesText: e.target.value } : item,
-                          ),
-                        )
-                      }
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="actions">
-              <button type="submit" className="btn btn-primary">
-                Xác nhận gộp / tách
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setRestructureOpen(false)}
-              >
-                Hủy
-              </button>
-            </div>
-          </form>
         </Modal>
       )}
     </div>

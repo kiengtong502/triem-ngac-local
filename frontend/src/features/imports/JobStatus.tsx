@@ -1,8 +1,9 @@
-import { ChevronRight, Image as ImageIcon } from 'lucide-react';
+import { Image as ImageIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, ApiError, createRequestId } from '../../api/client';
 import type { components } from '../../api/types';
+import ImportSteps from '../../components/ImportSteps';
 import { formatImportErrorCode } from '../library/issueLabels';
 import ImportedImageReview from './ImportedImageReview';
 
@@ -158,13 +159,7 @@ export default function JobStatus({ jobId: propJobId }: { jobId?: string }) {
         </div>
       </div>
 
-      <div className="steps-inline" aria-label="Các bước nhập tài liệu">
-        <span>1 · Chọn tài liệu</span>
-        <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
-        <span className={isInProgress ? 'active' : undefined}>2 · Gửi và xử lý</span>
-        <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
-        <span className={isSuccessLike ? 'active' : undefined}>3 · Rà kết quả</span>
-      </div>
+      <ImportSteps currentStep={isSuccessLike ? 2 : 1} />
 
       {error && (
         <div role="alert" className="alert">

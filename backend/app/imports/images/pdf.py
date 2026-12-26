@@ -80,6 +80,34 @@ def _inside(inner, outer):
     return outer[0] <= inner[0] and inner[2] <= outer[2] and outer[1] <= inner[1] and inner[3] <= outer[3]
 
 
+def _sort_visual_regions(regions: list[tuple]) -> list[tuple]:
+    """Order raster/vector figures in reading order (top-to-bottom rows, left-to-right within a row)."""
+    if len(regions) <= 1:
+        return regions
+    rows: list[list[tuple]] = []
+    row_bounds: list[list[float]] = []
+    for item in sorted(regions, key=lambda r: (r[1][1], r[1][0])):
+        bbox = item[1]
+        placed = False
+        for idx, (ry0, ry1) in enumerate(row_bounds):
+            overlap = min(ry1, bbox[3]) - max(ry0, bbox[1])
+            min_h = min(ry1 - ry0, bbox[3] - bbox[1])
+            if overlap > 0 and (min_h <= 0 or overlap >= min_h * 0.35):
+                rows[idx].append(item)
+                row_bounds[idx][0] = min(ry0, bbox[1])
+                row_bounds[idx][1] = max(ry1, bbox[3])
+                placed = True
+                break
+        if not placed:
+            rows.append([item])
+            row_bounds.append([bbox[1], bbox[3]])
+    ordered: list[tuple] = []
+    for row in rows:
+        row.sort(key=lambda r: (r[1][0], r[1][1]))
+        ordered.extend(row)
+    return ordered
+
+
 def _table_border(obj, bbox, table_bbox, cells):
     # TableFinder snaps nearby raw edges within 3pt. Require continuous actual
     # cell-edge coverage, not just containment or membership in global X/Y sets.
@@ -115,6 +143,7 @@ def _table_border(obj, bbox, table_bbox, cells):
 def extract_pdf_images(path: Path, document, limits: ImageLimits) -> ImageExtractionResult:
     from hashlib import sha256
     from dataclasses import replace
+    from app.imports.images.association import is_standalone_figure_caption
     from app.imports.readers.pdf import _boxes_overlap_strict, protected_label_boxes
     result, total, hashes = ImageExtractionResult(), 0, set()
     math_refs_by_page: dict[int, list] = {}
@@ -163,7 +192,8 @@ def extract_pdf_images(path: Path, document, limits: ImageLimits) -> ImageExtrac
                         b = block.source.bbox
                         text = ''.join(r.text for r in block.runs).strip()
                         if (block.source.page == page.page_number and b and text and len(text) <= 80
-                                and not PROTECTED.match(text) and b[0] >= bbox[0] - 8 and b[2] <= bbox[2] + 8
+                                and not PROTECTED.match(text) and not is_standalone_figure_caption(text)
+                                and b[0] >= bbox[0] - 8 and b[2] <= bbox[2] + 8
                                 and b[1] >= bbox[3] and b[1] - bbox[3] <= 20):
                             bbox = _union(bbox, b)
                     padded_vec = (max(0, bbox[0] - 3), max(0, bbox[1] - 3),
@@ -171,6 +201,7 @@ def extract_pdf_images(path: Path, document, limits: ImageLimits) -> ImageExtrac
                     if any(_overlap_ratio(padded_vec, mb) >= 0.6 for mb in math_bboxes):
                         continue  # Prefer the tighter math_expression region over duplicate vector crops.
                     regions.append(('vector', padded_vec, None, ''))
+                regions = _sort_visual_regions(regions)
                 for math_ref, math_bbox in zip(math_refs, math_bboxes, strict=True):
                     regions.append(('math_expression', math_bbox, tuple(math_ref.block_ids), MATH_ALT_HINT))
                 label_boxes = protected_label_boxes(page, page_chars) if math_refs else []

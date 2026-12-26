@@ -174,11 +174,15 @@ def read_docx(path: Path, document_id: UUID,
             if table is None: continue
             if any(n.tag in (W + 'drawing', W + 'pict') for n in child.iter()):
                 seen = set()
+                cell_blocks: dict[tuple[int, int], list[str]] = {}
+                cell_anchors: dict[tuple[int, int], list[dict]] = {}
                 for ri, row in enumerate(table.rows):
                     for ci, cell in enumerate(row.cells):
                         if cell._tc in seen:
                             continue
                         seen.add(cell._tc)
+                        c_bids: list[str] = []
+                        c_anchors: list[dict] = []
                         for pi, paragraph in enumerate(cell.paragraphs):
                             block_id = f'docx-b{len(result.blocks)}'
                             p_runs, eq_warn = _extract_paragraph_runs(paragraph, document, theme)
@@ -186,17 +190,33 @@ def read_docx(path: Path, document_id: UUID,
                                 runs=p_runs,
                                 source=SourceRef(document_id=document_id, block_ids=[block_id]))
                             result.blocks.append(block)
+                            c_bids.append(block_id)
                             anchors = anchors_for_element(paragraph._p, block_id, f'body/{body_index}/row/{ri}/cell/{ci}/p/{pi}')
                             for anchor in anchors:
                                 anchor['cell_path'] = f'body/{body_index}/row/{ri}/cell/{ci}'
                             result.anchors.extend(anchors)
+                            c_anchors.extend(anchors)
                             if eq_warn:
                                 result.warnings.append(Issue(code='docx_unsupported_equation',
                                     message='DOCX có công thức toán chưa được hỗ trợ.', source_refs=[block.source]))
                             if on_unit: on_unit([block])
+                        cell_blocks[(ri, ci)] = c_bids
+                        cell_anchors[(ri, ci)] = c_anchors
                         for ti, nested in enumerate(cell.tables):
                             result.anchors.extend(anchors_for_element(nested._tbl, None, f'body/{body_index}/row/{ri}/cell/{ci}/nested/{ti}'))
                             result.warnings.append(Issue(code='docx_nested_image_table', message='Hình trong bảng lồng cần chọn vị trí thủ công.'))
+                for (ri, ci), c_anchors in cell_anchors.items():
+                    if not c_anchors:
+                        continue
+                    c_bids = list(cell_blocks.get((ri, ci), ()))
+                    adj_bids: list[str] = []
+                    for adj_ri in (ri - 1, ri + 1):
+                        if (adj_ri, ci) in cell_blocks and not cell_anchors.get((adj_ri, ci)):
+                            adj_bids.extend(cell_blocks[(adj_ri, ci)])
+                    for anchor in c_anchors:
+                        anchor['cell_block_ids'] = c_bids
+                        if adj_bids:
+                            anchor['col_adjacent_block_ids'] = adj_bids
                 continue
             for row_index, row in enumerate(table.rows):
                 cells = []

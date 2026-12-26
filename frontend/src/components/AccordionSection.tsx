@@ -6,22 +6,26 @@ const MOTION_EASE = [0.2, 0.8, 0.2, 1] as const;
 
 interface AccordionSectionProps {
   title: string;
+  badge?: ReactNode;
   children: ReactNode;
   open?: boolean;
   defaultOpen?: boolean;
   onToggle?: (open: boolean) => void;
   className?: string;
   contentClassName?: string;
+  variant?: 'default' | 'card';
 }
 
 export default function AccordionSection({
   title,
+  badge,
   children,
   open,
   defaultOpen = false,
   onToggle,
   className,
   contentClassName,
+  variant = 'default',
 }: AccordionSectionProps) {
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const isControlled = open !== undefined;
@@ -37,8 +41,16 @@ export default function AccordionSection({
     onToggle?.(next);
   }
 
+  const rootClassName = [
+    'accordion-section',
+    variant === 'card' ? 'accordion-section-card' : '',
+    className ?? '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <div className={className ? `accordion-section ${className}` : 'accordion-section'}>
+    <div className={rootClassName}>
       <button
         type="button"
         id={buttonId}
@@ -47,7 +59,10 @@ export default function AccordionSection({
         aria-controls={panelId}
         onClick={handleToggle}
       >
-        <span>{title}</span>
+        <span className="accordion-title">
+          <span>{title}</span>
+          {badge}
+        </span>
         <motion.span
           className="accordion-chevron"
           aria-hidden="true"

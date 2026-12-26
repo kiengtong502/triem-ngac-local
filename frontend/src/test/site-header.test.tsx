@@ -1,9 +1,13 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import App, { resetHealthGateForTests } from '../App';
-import { RAIL_STORAGE_KEY, resolveRouteMotionKey } from '../components/AppShell';
+import {
+  RAIL_STORAGE_KEY,
+  resolveRouteMotionKey,
+  setBankBreadcrumbTitle,
+} from '../components/AppShell';
 
 beforeEach(() => {
   localStorage.clear();
@@ -12,6 +16,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setBankBreadcrumbTitle('', null);
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -176,13 +181,20 @@ it('handles Data & Settings popover open, storage metrics, backup download, them
   const headerThemeBtn = document.getElementById('header-theme') as HTMLButtonElement;
   const initialPressed = headerThemeBtn.getAttribute('aria-pressed');
   const themeMenuBtn = within(menu).getByRole('menuitem', { name: /Giao diện:/ });
-  const expectedInitialIcon = initialPressed === 'true' ? 'lucide-moon' : 'lucide-sun';
-  expect(themeMenuBtn.querySelector('svg')).toHaveClass(expectedInitialIcon);
+  const expectedInitialIcon = initialPressed === 'true' ? 'moon' : 'sun';
+  expect(themeMenuBtn.querySelector('svg')).toHaveAttribute('data-theme-icon', expectedInitialIcon);
+  expect(headerThemeBtn.querySelector(`svg[data-theme-icon="${expectedInitialIcon}"]`)).not.toBeNull();
+  expect(themeMenuBtn.querySelector('svg')?.innerHTML).toBe(
+    headerThemeBtn.querySelector(`svg[data-theme-icon="${expectedInitialIcon}"]`)?.innerHTML,
+  );
   fireEvent.click(themeMenuBtn);
   const nextPressed = initialPressed === 'true' ? 'false' : 'true';
   expect(headerThemeBtn.getAttribute('aria-pressed')).toBe(nextPressed);
-  const expectedNextIcon = nextPressed === 'true' ? 'lucide-moon' : 'lucide-sun';
-  expect(themeMenuBtn.querySelector('svg')).toHaveClass(expectedNextIcon);
+  const expectedNextIcon = nextPressed === 'true' ? 'moon' : 'sun';
+  expect(themeMenuBtn.querySelector('svg')).toHaveAttribute('data-theme-icon', expectedNextIcon);
+  expect(themeMenuBtn.querySelector('svg')?.innerHTML).toBe(
+    headerThemeBtn.querySelector(`svg[data-theme-icon="${expectedNextIcon}"]`)?.innerHTML,
+  );
 
   // Escape closes and restores focus to trigger
   fireEvent.keyDown(menu, { key: 'Escape' });
@@ -699,7 +711,7 @@ it('behaves as a Smart Sticky header: hides on scroll down, shows on scroll up, 
   // Navigating to another route reveals header immediately
   const rail = document.querySelector('aside.rail') as HTMLElement;
   fireEvent.click(within(rail).getByRole('link', { name: 'Trang chủ' }));
-  await screen.findByRole('heading', { name: 'Biến đề thi thành kho câu hỏi sạch.' });
+  await screen.findByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sẵn sàng ôn tập.' });
   expect(header).not.toHaveAttribute('data-hidden');
 
   // If focus is inside the header, scrolling down keeps header visible
@@ -804,6 +816,54 @@ it('anchors bottom bar bubble #041 on Tạo đề for /import and returns cleanl
   expect(screen.queryByRole('menu')).toBeNull();
   expect(bottomNav).not.toHaveAttribute('data-menu-active');
   expect(bottomNav.style.getPropertyValue('--x')).toBe('200px');
+});
+
+it('shows bank title with tooltip on /banks/:id breadcrumb and falls back when cleared', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/me')) return new Response(JSON.stringify({ id: 'u', email: 'an@example.test', display_name: 'An' }));
+      if (url.endsWith('/health')) return new Response(JSON.stringify({ status: 'ok', database: 'ok' }));
+      return new Promise<Response>(() => {});
+    }),
+  );
+  render(
+    <MemoryRouter initialEntries={['/banks/b1']}>
+      <App />
+    </MemoryRouter>,
+  );
+  await screen.findByText('SQLite · Cục bộ');
+  await screen.findByText('Đang tải bộ câu hỏi…');
+
+  const header = document.getElementById('context-header') as HTMLElement;
+  const crumbs = within(header).getByRole('navigation', { name: 'Đường dẫn' });
+  const current = crumbs.querySelector('.u415-cur') as HTMLElement;
+  expect(current).toHaveTextContent('Chi tiết bộ câu hỏi');
+  expect(current).toHaveAttribute('title', 'Chi tiết bộ câu hỏi');
+
+  const longTitle = 'Đề ôn tập Vật lý hạt nhân nâng cao';
+  act(() => {
+    setBankBreadcrumbTitle('b1', longTitle);
+  });
+  expect(current).toHaveTextContent(longTitle);
+  expect(current).toHaveAttribute('title', longTitle);
+
+  act(() => {
+    setBankBreadcrumbTitle('other-bank', 'Không được rò sang b1');
+  });
+  expect(current).toHaveTextContent('Chi tiết bộ câu hỏi');
+  expect(current).toHaveAttribute('title', 'Chi tiết bộ câu hỏi');
+
+  act(() => {
+    setBankBreadcrumbTitle('b1', longTitle);
+  });
+  expect(current).toHaveTextContent(longTitle);
+
+  act(() => {
+    setBankBreadcrumbTitle('b1', null);
+  });
+  expect(current).toHaveTextContent('Chi tiết bộ câu hỏi');
+  expect(current).toHaveAttribute('title', 'Chi tiết bộ câu hỏi');
 });
 
 it('keeps route motion key stable across bank sub-tab routes', () => {

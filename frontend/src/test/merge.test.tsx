@@ -246,6 +246,20 @@ describe('MergeReview', () => {
       });
     });
   });
+
+  test('hiển thị trạng thái trống sạch khi chưa có tệp đáp án riêng', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify([]), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = render(
+      <MergeReview bankId={BANK_ID} bankRevision={5} chapters={CHAPTERS} />,
+    );
+
+    expect(await screen.findByText(/Chưa có tệp đáp án riêng nào\./i)).toBeInTheDocument();
+    expect(screen.getByText('Nhập thêm tệp')).toBeInTheDocument();
+    expect(container.querySelector('#merge-import-id')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Nhập mã thủ công/i })).not.toBeInTheDocument();
+  });
 });
 
 describe('UndoReview', () => {
@@ -318,5 +332,13 @@ describe('UndoReview', () => {
         },
       ],
     });
+  });
+
+  test('hiển thị trạng thái trống sạch khi chưa có thao tác ghép gần đây', () => {
+    const { container } = render(<UndoReview bankRevision={6} />);
+
+    expect(screen.getByText('Chưa có thao tác ghép đáp án nào gần đây.')).toBeInTheDocument();
+    expect(container.querySelector('#undo-operation-id')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Nhập mã thủ công/i })).not.toBeInTheDocument();
   });
 });

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
 import QuestionImages, { ownerImageUrl } from '../../components/QuestionImages';
+import { useOptionalAuth } from '../auth/AuthContext';
 import {
   filterNonInlineImages,
   sanitizeInlineImageTokens,
@@ -26,7 +27,10 @@ function RateBar({ value, tone = 'accent' }: { value: number; tone?: 'accent' | 
 
 export default function ExamAnalytics() {
   const { examId } = useParams();
+  const auth = useOptionalAuth();
+  const isLocalMode = auth?.authMode === 'local';
   const [includeCreator, setIncludeCreator] = useState(true);
+  const effectiveIncludeCreator = isLocalMode ? true : includeCreator;
   const [data, setData] = useState<Analytics | null>(null);
   const [error, setError] = useState('');
 
@@ -34,7 +38,7 @@ export default function ExamAnalytics() {
     let active = true;
     setData(null);
     setError('');
-    api<Analytics>(`/api/v1/exams/${examId}/analytics?include_creator=${includeCreator}`)
+    api<Analytics>(`/api/v1/exams/${examId}/analytics?include_creator=${effectiveIncludeCreator}`)
       .then((value) => {
         if (active) setData(value);
       })
@@ -46,7 +50,7 @@ export default function ExamAnalytics() {
     return () => {
       active = false;
     };
-  }, [examId, includeCreator]);
+  }, [examId, effectiveIncludeCreator]);
 
   return (
     <div className="stack analytics">
@@ -66,14 +70,16 @@ export default function ExamAnalytics() {
         </div>
       </div>
 
-      <label className="checkbox">
-        <input
-          type="checkbox"
-          checked={includeCreator}
-          onChange={(event) => setIncludeCreator(event.target.checked)}
-        />
-        <span>Bao gồm lượt tự làm của người tạo đề</span>
-      </label>
+      {!isLocalMode && (
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={includeCreator}
+            onChange={(event) => setIncludeCreator(event.target.checked)}
+          />
+          <span>Bao gồm lượt tự làm của người tạo đề</span>
+        </label>
+      )}
 
       {error && (
         <p role="alert" className="notice error">
@@ -97,10 +103,6 @@ export default function ExamAnalytics() {
             <div>
               <strong>{data.completed_attempts}</strong>
               <span>Lượt hoàn thành</span>
-              <span className="tabular">Tổng lượt: {data.total_attempts}</span>
-              <span className="tabular">
-                Hoàn thành: {data.completed_attempts} · Đang làm: {data.in_progress_attempts}
-              </span>
             </div>
             <div>
               <strong>{data.average_score ?? '—'}</strong>
@@ -122,6 +124,10 @@ export default function ExamAnalytics() {
 
           <section className="surface stack-sm">
             <h2>Lượt làm</h2>
+            <p className="field-hint tabular" style={{ margin: 0 }}>
+              <span>Tổng lượt: {data.total_attempts}</span> · Hoàn thành:{' '}
+              {data.completed_attempts} · Đang làm: {data.in_progress_attempts}
+            </p>
             <div className="table-wrap analytics-scroll">
               <table>
                 <thead>
@@ -138,7 +144,7 @@ export default function ExamAnalytics() {
                     <tr key={a.id}>
                       <td>
                         {a.taker_label}
-                        {a.is_creator_attempt ? ' (Người tạo đề)' : ''}
+                        {a.is_creator_attempt && !isLocalMode ? ' (Người tạo đề)' : ''}
                       </td>
                       <td>
                         <span

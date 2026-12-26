@@ -189,7 +189,7 @@ function HomeFooter() {
                 <BrandMark />
                 <strong>TRIẾM NGẶC</strong>
               </div>
-              <p>Chuyển file câu hỏi trắc nghiệm thành kho câu hỏi sạch và đề tự ôn.</p>
+              <p>Chuyển file câu hỏi trắc nghiệm thành kho câu hỏi và đề tự ôn.</p>
             </div>
             <a
               className="home-footer-github"
@@ -257,7 +257,7 @@ export default function HomePage(): React.JSX.Element {
       <section className="home-band home-hero-band" aria-labelledby="home-title">
         <div className="home-inner home-hero">
           <div className="home-hero-copy">
-            <h1 id="home-title">Chuyển đề trắc nghiệm thành kho câu hỏi sạch.</h1>
+            <h1 id="home-title">Chuyển đề trắc nghiệm thành kho câu hỏi sẵn sàng ôn tập.</h1>
             <p className="home-hero-lead">
               Nhập file trắc nghiệm (Word, PDF có chữ, Markdown/TXT); tự tách câu, cắt biểu thức và tạo đề tự ôn.
             </p>

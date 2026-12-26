@@ -36,12 +36,32 @@ export default function MyAttempts() {
   const inProgressCount = rows.filter((row) => row.state === 'in_progress').length;
   const completedCount = rows.length - inProgressCount;
 
+  const groups: Array<{
+    key: string;
+    title: string;
+    items: components['schemas']['MyAttemptSummary'][];
+    maxScore: number | null;
+  }> = [];
+  const groupMap = new Map<string, (typeof groups)[number]>();
+  for (const row of rows) {
+    const key = row.exam_id || row.exam_title;
+    let group = groupMap.get(key);
+    if (!group) {
+      group = { key, title: row.exam_title, items: [], maxScore: null };
+      groupMap.set(key, group);
+      groups.push(group);
+    }
+    group.items.push(row);
+    if (row.state !== 'in_progress' && row.show_score && row.score != null) {
+      group.maxScore = group.maxScore == null ? row.score : Math.max(group.maxScore, row.score);
+    }
+  }
+
   return (
     <section className="stack" aria-label="Lượt làm của tôi">
       <div className="page-head">
         <div>
           <h1>Lượt làm của tôi</h1>
-          <p className="muted">Tiếp tục bài làm dở hoặc xem lại kết quả.</p>
         </div>
       </div>
 
@@ -98,69 +118,75 @@ export default function MyAttempts() {
             </div>
           </div>
 
-          <div className="surface">
-            <ul className="attempt-list">
-              {rows.map((row) => {
-                const stateBadge =
-                  row.state === 'in_progress'
-                    ? 'badge-warn'
-                    : row.state === 'expired_submitted'
+          {groups.map((group) => (
+            <div key={group.key} className="surface attempt-group">
+              <div className="attempt-group-head">
+                <h2>{group.title}</h2>
+                <div className="attempt-group-meta muted tabular">
+                  <span>{group.items.length} lượt</span>
+                  {group.maxScore != null && <span>Cao nhất: {group.maxScore}</span>}
+                </div>
+              </div>
+              <ul className="attempt-list">
+                {group.items.map((row) => {
+                  const stateBadge =
+                    row.state === 'in_progress'
                       ? 'badge-warn'
-                      : 'badge-ok';
-                const stateText =
-                  row.state === 'in_progress'
-                    ? 'Đang làm'
-                    : row.state === 'expired_submitted'
-                      ? 'Hết giờ'
-                      : 'Đã nộp';
+                      : row.state === 'expired_submitted'
+                        ? 'badge-warn'
+                        : 'badge-ok';
+                  const stateText =
+                    row.state === 'in_progress'
+                      ? 'Đang làm'
+                      : row.state === 'expired_submitted'
+                        ? 'Hết giờ'
+                        : 'Đã nộp';
 
-                return (
-                  <li key={row.id} className="document-row">
-                    <div className="stack-sm">
-                      <div className="actions">
-                        <h2 style={{ fontSize: 16, margin: 0 }}>{row.exam_title}</h2>
-                        <span className={`badge ${stateBadge}`}>{stateText}</span>
-                        {row.draw_round != null && (
-                          <span className="badge tabular">Vòng ôn {row.draw_round}</span>
-                        )}
-                      </div>
-                      <p className="muted tabular" style={{ margin: 0 }}>
-                        {row.mode === 'exam' ? 'Kiểm tra' : 'Luyện tập'} · {row.total_questions} câu ·
-                        Bắt đầu:{' '}
-                        <time dateTime={row.started_at}>
-                          {new Date(row.started_at).toLocaleString('vi-VN')}
-                        </time>
-                        {row.submitted_at && (
-                          <>
-                            {' '}
-                            · Kết thúc:{' '}
-                            <time dateTime={row.submitted_at}>
-                              {new Date(row.submitted_at).toLocaleString('vi-VN')}
-                            </time>
-                          </>
-                        )}
-                      </p>
-                      {row.state !== 'in_progress' && row.show_score && row.score != null && (
-                        <p className="tabular" style={{ margin: 0, fontWeight: 600 }}>
-                          Điểm: {row.score}
+                  return (
+                    <li key={row.id} className="attempt-row">
+                      <div className="attempt-row-main stack-sm">
+                        <div className="actions">
+                          <span className={`badge ${stateBadge}`}>{stateText}</span>
+                          {row.draw_round != null && (
+                            <span className="badge tabular">Vòng ôn {row.draw_round}</span>
+                          )}
+                        </div>
+                        <p className="muted tabular" style={{ margin: 0 }}>
+                          {row.mode === 'exam' ? 'Kiểm tra' : 'Luyện tập'} · {row.total_questions}{' '}
+                          câu · Bắt đầu:{' '}
+                          <time dateTime={row.started_at}>
+                            {new Date(row.started_at).toLocaleString('vi-VN')}
+                          </time>
+                          {row.submitted_at && (
+                            <>
+                              {' '}
+                              · Kết thúc:{' '}
+                              <time dateTime={row.submitted_at}>
+                                {new Date(row.submitted_at).toLocaleString('vi-VN')}
+                              </time>
+                            </>
+                          )}
                         </p>
-                      )}
-                    </div>
+                      </div>
 
-                    <div className="actions">
-                      <Link
-                        className={`btn btn-sm${row.state === 'in_progress' ? ' btn-primary' : ''}`}
-                        to={`/attempts/${encodeURIComponent(row.id)}${row.state === 'in_progress' ? '' : '/result'}`}
-                        state={{ returnTo: '/my-attempts' }}
-                      >
-                        {row.state === 'in_progress' ? 'Tiếp tục làm bài' : 'Xem kết quả'}
-                      </Link>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+                      <div className="attempt-row-actions">
+                        {row.state !== 'in_progress' && row.show_score && row.score != null && (
+                          <span className="attempt-row-score tabular">Điểm: {row.score}</span>
+                        )}
+                        <Link
+                          className={`btn btn-sm${row.state === 'in_progress' ? ' btn-primary' : ''}`}
+                          to={`/attempts/${encodeURIComponent(row.id)}${row.state === 'in_progress' ? '' : '/result'}`}
+                          state={{ returnTo: '/my-attempts' }}
+                        >
+                          {row.state === 'in_progress' ? 'Tiếp tục làm bài' : 'Xem kết quả'}
+                        </Link>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
         </>
       )}
     </section>

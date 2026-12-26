@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { apiUrl } from '../../api/baseUrl';
 import { api, createRequestId } from '../../api/client';
 import AccordionSection from '../../components/AccordionSection';
@@ -30,6 +30,39 @@ function clampBbox(
   return x0 < x1 && y0 < y1 ? [x0, y0, x1, y1] : [0, 0, 0, 0];
 }
 
+function calcPointFromEvent(
+  e: ReactPointerEvent<HTMLDivElement>,
+  size: PageSize,
+): [number, number] {
+  const r = e.currentTarget.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) return [0, 0];
+  const x = Math.max(0, Math.min(size.width, ((e.clientX - r.left) / r.width) * size.width));
+  const y = Math.max(0, Math.min(size.height, ((e.clientY - r.top) / r.height) * size.height));
+  return [x, y];
+}
+
+function calcBboxFromEvent(
+  e: ReactPointerEvent<HTMLDivElement>,
+  origin: [number, number],
+  size: PageSize,
+): [number, number, number, number] {
+  const [x, y] = calcPointFromEvent(e, size);
+  return [
+    Math.min(origin[0], x),
+    Math.min(origin[1], y),
+    Math.max(origin[0], x),
+    Math.max(origin[1], y),
+  ].map((n) => Math.round(n * 100) / 100) as [number, number, number, number];
+}
+
+const MIN_ZOOM = 100;
+const MAX_ZOOM = 300;
+const ZOOM_STEP = 25;
+
+function clampZoom(value: number): number {
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value));
+}
+
 export default function PdfRegionPicker({
   importId,
   documentId,
@@ -52,13 +85,29 @@ export default function PdfRegionPicker({
     const matched = pages.find((p) => p.page === target.page);
     return matched ? clampBbox(target.bbox, matched) : [0, 0, 0, 0];
   });
+  const [zoom, setZoom] = useState(MIN_ZOOM);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const start = useRef<number[] | null>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const start = useRef<[number, number] | null>(null);
   const request = useRef<{ payload: string; id: string } | null>(null);
   const inFlight = useRef(false);
   const lastAppliedNonceRef = useRef<number | null>(null);
+
+  const hasPageSize = pages.some((p) => p.page === page);
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el || !open || !hasPageSize) return;
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
+      setZoom((z) => clampZoom(z + delta));
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [open, hasPageSize]);
 
   useEffect(() => {
     if (!target || target.nonce === lastAppliedNonceRef.current) return;
@@ -119,6 +168,7 @@ export default function PdfRegionPicker({
     <div ref={wrapperRef}>
       <AccordionSection
         title="Chọn vùng hình trên PDF"
+        variant="card"
         open={open}
         onToggle={setOpen}
         contentClassName="stack"
@@ -135,70 +185,107 @@ export default function PdfRegionPicker({
           <fieldset disabled={pending || disabled} className="stack">
             <legend className="sr-only">Vùng hình</legend>
 
-            <label className="field" style={{ maxWidth: 160 }}>
-              Trang PDF
-              <Select
-                className="select"
-                value={String(page)}
-                onChange={(value) => {
-                  setPage(Number(value));
-                  setBbox([0, 0, 0, 0]);
-                }}
-                options={pages.map((p) => ({
-                  value: String(p.page),
-                  label: String(p.page),
-                }))}
-              />
-            </label>
-
-            <div
-              className="pdf-region-page crop-stage"
-              style={{ aspectRatio: `${size.width} / ${size.height}` }}
-              onPointerDown={(e) => {
-                if (pending || disabled) return;
-                const r = e.currentTarget.getBoundingClientRect();
-                start.current = [
-                  ((e.clientX - r.left) / r.width) * size.width,
-                  ((e.clientY - r.top) / r.height) * size.height,
-                ];
-                e.currentTarget.setPointerCapture(e.pointerId);
-              }}
-              onPointerUp={(e) => {
-                if (!start.current) return;
-                const r = e.currentTarget.getBoundingClientRect();
-                const x = Math.max(0, Math.min(size.width, ((e.clientX - r.left) / r.width) * size.width));
-                const y = Math.max(0, Math.min(size.height, ((e.clientY - r.top) / r.height) * size.height));
-                setBbox(
-                  [
-                    Math.min(start.current[0], x),
-                    Math.min(start.current[1], y),
-                    Math.max(start.current[0], x),
-                    Math.max(start.current[1], y),
-                  ].map((n) => Math.round(n * 100) / 100) as [number, number, number, number],
-                );
-                start.current = null;
-              }}
-              onPointerCancel={() => {
-                start.current = null;
-              }}
-            >
-              <img
-                draggable={false}
-                src={apiUrl(`/api/v1/sources/${documentId}/pages/${page}.png`)}
-                alt={`Trang PDF ${page} để chọn vùng hình`}
-              />
-              {valid && (
-                <div
-                  aria-hidden="true"
-                  className="pdf-region-selection"
-                  style={{
-                    left: `${(bbox[0] / size.width) * 100}%`,
-                    top: `${(bbox[1] / size.height) * 100}%`,
-                    width: `${((bbox[2] - bbox[0]) / size.width) * 100}%`,
-                    height: `${((bbox[3] - bbox[1]) / size.height) * 100}%`,
+            <div className="pdf-region-toolbar">
+              <label className="field" style={{ maxWidth: 160 }}>
+                Trang PDF
+                <Select
+                  className="select"
+                  value={String(page)}
+                  onChange={(value) => {
+                    setPage(Number(value));
+                    setBbox([0, 0, 0, 0]);
                   }}
+                  options={pages.map((p) => ({
+                    value: String(p.page),
+                    label: String(p.page),
+                  }))}
                 />
-              )}
+              </label>
+
+              <div className="pdf-region-zoom" role="group" aria-label="Thu phóng trang PDF">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-label="Thu nhỏ trang PDF"
+                  disabled={zoom <= MIN_ZOOM}
+                  onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
+                >
+                  −
+                </button>
+                <span className="pdf-region-zoom-value tabular" aria-live="polite">
+                  {zoom}%
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-label="Phóng to trang PDF"
+                  disabled={zoom >= MAX_ZOOM}
+                  onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={zoom === MIN_ZOOM}
+                  onClick={() => setZoom(MIN_ZOOM)}
+                >
+                  Vừa khung
+                </button>
+              </div>
+            </div>
+
+            <div ref={viewportRef} className="pdf-region-viewport">
+              <div
+                className="pdf-region-page crop-stage"
+                style={{
+                  aspectRatio: `${size.width} / ${size.height}`,
+                  ...(zoom > MIN_ZOOM ? { width: `${zoom}%`, maxWidth: 'none' } : undefined),
+                }}
+                onPointerDown={(e) => {
+                  if (pending || disabled) return;
+                  const point = calcPointFromEvent(e, size);
+                  start.current = point;
+                  setBbox(calcBboxFromEvent(e, point, size));
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                }}
+                onPointerMove={(e) => {
+                  if (!start.current || pending || disabled) return;
+                  setBbox(calcBboxFromEvent(e, start.current, size));
+                }}
+                onPointerUp={(e) => {
+                  if (!start.current) return;
+                  setBbox(calcBboxFromEvent(e, start.current, size));
+                  start.current = null;
+                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture?.(e.pointerId);
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  start.current = null;
+                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture?.(e.pointerId);
+                  }
+                }}
+              >
+                <img
+                  draggable={false}
+                  src={apiUrl(`/api/v1/sources/${documentId}/pages/${page}.png`)}
+                  alt={`Trang PDF ${page} để chọn vùng hình`}
+                />
+                {valid && (
+                  <div
+                    aria-hidden="true"
+                    className="pdf-region-selection"
+                    style={{
+                      left: `${(bbox[0] / size.width) * 100}%`,
+                      top: `${(bbox[1] / size.height) * 100}%`,
+                      width: `${((bbox[2] - bbox[0]) / size.width) * 100}%`,
+                      height: `${((bbox[3] - bbox[1]) / size.height) * 100}%`,
+                    }}
+                  />
+                )}
+              </div>
             </div>
 
             <div className="crop-coordinate">

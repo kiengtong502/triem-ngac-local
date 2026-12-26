@@ -6,10 +6,8 @@ import {
   History,
   House,
   LibraryBig,
-  Moon,
   Plus,
   Settings,
-  Sun,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
@@ -35,11 +33,40 @@ import {
 import { useAuth } from '../features/auth/AuthContext';
 import { Brand } from './Brand';
 import BrandMark from './BrandMark';
-import ThemeToggle, { toggleTheme, useTheme } from './ThemeToggle';
+import ThemeToggle, { MoonIcon, SunIcon, toggleTheme, useTheme } from './ThemeToggle';
 
 export { Brand };
 
 export const RAIL_STORAGE_KEY = 'triem-ngac-rail-collapsed';
+export const BANK_BREADCRUMB_TITLE_CHANGED = 'triem-ngac-bank-breadcrumb-title-changed';
+
+let currentBankBreadcrumb: { bankId: string; title: string } | null = null;
+
+export function setBankBreadcrumbTitle(bankId: string, title: string | null) {
+  const trimmed = title?.trim() ?? '';
+  if (!bankId || !trimmed) {
+    if (currentBankBreadcrumb && (!bankId || currentBankBreadcrumb.bankId === bankId)) {
+      currentBankBreadcrumb = null;
+      window.dispatchEvent(new Event(BANK_BREADCRUMB_TITLE_CHANGED));
+    }
+    return;
+  }
+  currentBankBreadcrumb = { bankId, title: trimmed };
+  window.dispatchEvent(new Event(BANK_BREADCRUMB_TITLE_CHANGED));
+}
+
+function useBankBreadcrumbTitle(): { bankId: string; title: string } | null {
+  const [entry, setEntry] = useState<{ bankId: string; title: string } | null>(
+    () => currentBankBreadcrumb,
+  );
+  useEffect(() => {
+    const sync = () => setEntry(currentBankBreadcrumb);
+    window.addEventListener(BANK_BREADCRUMB_TITLE_CHANGED, sync);
+    sync();
+    return () => window.removeEventListener(BANK_BREADCRUMB_TITLE_CHANGED, sync);
+  }, []);
+  return entry;
+}
 
 let lastRailHighlightTop: number | null = null;
 let lastBottomBubbleX: number | null = null;
@@ -83,7 +110,10 @@ function resolveActiveNav(pathname: string): 'home' | 'banks' | 'import' | 'atte
   return null;
 }
 
-function buildBreadcrumbs(pathname: string): CrumbPart[] {
+function buildBreadcrumbs(
+  pathname: string,
+  bankBreadcrumb?: { bankId: string; title: string } | null,
+): CrumbPart[] {
   if (pathname === '/') return [['Trang chủ', null]];
   if (pathname === '/banks') return [['Trang chủ', '/'], ['Kho câu hỏi', null]];
 
@@ -97,11 +127,16 @@ function buildBreadcrumbs(pathname: string): CrumbPart[] {
     ];
   }
 
-  if (/^\/banks\/[^/]+$/.test(pathname)) {
+  const bankDetailMatch = pathname.match(/^\/banks\/([^/]+)$/);
+  if (bankDetailMatch) {
+    const bankTitle =
+      bankBreadcrumb && bankBreadcrumb.bankId === bankDetailMatch[1]
+        ? bankBreadcrumb.title
+        : 'Chi tiết bộ câu hỏi';
     return [
       ['Trang chủ', '/'],
       ['Kho câu hỏi', '/banks'],
-      ['Chi tiết bộ câu hỏi', null],
+      [bankTitle, null],
     ];
   }
 
@@ -144,7 +179,8 @@ function buildBreadcrumbs(pathname: string): CrumbPart[] {
 
 /* Lucian UX/UI Prompt #415 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#415 */
 function Breadcrumbs({ pathname }: { pathname: string }) {
-  const parts = useMemo(() => buildBreadcrumbs(pathname), [pathname]);
+  const bankBreadcrumb = useBankBreadcrumbTitle();
+  const parts = useMemo(() => buildBreadcrumbs(pathname, bankBreadcrumb), [pathname, bankBreadcrumb]);
   const [compact, setCompact] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 768 : false));
   const [expanded, setExpanded] = useState(false);
   const [prevPath, setPrevPath] = useState(pathname);
@@ -594,8 +630,34 @@ export function AppLayout({
 
   useLayoutEffect(() => {
     if (!menu) return;
-    positionPopover();
-  }, [menu, positionPopover, storage, storageLoading, backupError]);
+    const pop = popoverRef.current;
+
+    const syncPopover = () => {
+      positionPopover();
+      if (menu.kind !== 'settings' || !pop) return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        pop.contains(active) &&
+        active.matches('[role="menuitem"]')
+      ) {
+        moveHighlight(active);
+      } else {
+        moveHighlight(null);
+      }
+    };
+
+    syncPopover();
+
+    if (!pop || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      syncPopover();
+    });
+    observer.observe(pop);
+    return () => {
+      observer.disconnect();
+    };
+  }, [menu, positionPopover, moveHighlight, storage, storageLoading, downloadingBackup, backupError]);
 
   // Outside click, scroll, resize, Escape handling for Popover
   useEffect(() => {
@@ -948,6 +1010,18 @@ export function AppLayout({
           role="menu"
           aria-label={menu.kind === 'create' ? 'Tạo nội dung' : 'Dữ liệu & Cài đặt'}
           onKeyDown={onPopoverKeyDown}
+          onPointerLeave={() => {
+            const pop = popoverRef.current;
+            if (!pop) return;
+            const active = document.activeElement;
+            const hasFocusedItem =
+              active instanceof HTMLElement &&
+              pop.contains(active) &&
+              active.matches('[role="menuitem"]');
+            if (!hasFocusedItem) {
+              moveHighlight(null);
+            }
+          }}
           initial={{ opacity: 0, y: -6, scale: 0.97 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.16, ease: MOTION_EASE }}
@@ -1029,9 +1103,9 @@ export function AppLayout({
                 onPointerEnter={(event) => moveHighlight(event.currentTarget)}
               >
                 {theme === 'dark' ? (
-                  <Moon size={18} strokeWidth={1.75} aria-hidden="true" />
+                  <MoonIcon />
                 ) : (
-                  <Sun size={18} strokeWidth={1.75} aria-hidden="true" />
+                  <SunIcon />
                 )}
                 <span>
                   Giao diện: {theme === 'dark' ? 'Tối' : 'Sáng'}
@@ -1116,10 +1190,12 @@ export function FocusLayout({ children }: { children: ReactNode }) {
 export function FocusShell({
   headerTask,
   focusActions,
+  focusActionsClassName,
   children,
 }: {
   headerTask?: ReactNode;
   focusActions?: ReactNode;
+  focusActionsClassName?: string;
   children: ReactNode;
 }) {
   const location = useLocation();
@@ -1139,7 +1215,12 @@ export function FocusShell({
         </header>
 
         {focusActions && (
-          <div id="focus-actions" className="focus-actions">
+          <div
+            id="focus-actions"
+            className={
+              focusActionsClassName ? `focus-actions ${focusActionsClassName}` : 'focus-actions'
+            }
+          >
             {focusActions}
           </div>
         )}

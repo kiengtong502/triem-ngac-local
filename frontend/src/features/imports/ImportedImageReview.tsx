@@ -4,7 +4,7 @@ import { Crop, RefreshCw } from 'lucide-react';
 import { apiUrl } from '../../api/baseUrl';
 import { api, ApiError, createRequestId } from '../../api/client';
 import type { components } from '../../api/types';
-import Modal from '../../components/Modal';
+import ImageLightboxModal from '../../components/ImageLightboxModal';
 import Select from '../../components/Select';
 import { formatImportErrorCode } from '../library/issueLabels';
 import PdfRegionPicker, { type PdfRegionTarget } from './PdfRegionPicker';
@@ -34,11 +34,13 @@ export default function ImportedImageReview({
   importId,
   dirty = false,
   initialRegionTarget = null,
+  hideHeading = false,
 }: {
   bankId: string;
   importId: string;
   dirty?: boolean;
   initialRegionTarget?: PdfRegionTarget | null;
+  hideHeading?: boolean;
 }) {
   const [page, setPage] = useState<Page | null>(null);
   const [state, setState] = useState('');
@@ -158,14 +160,13 @@ export default function ImportedImageReview({
 
   return (
     <section className="stack" aria-label="Ảnh từ tài liệu">
-      <div className="section-head" style={{ margin: 0 }}>
-        <div>
-          <h2>Ảnh từ tài liệu</h2>
-          <p className="muted" style={{ margin: 0 }}>
-            Ảnh rõ vị trí đã tự gắn. Ảnh còn lại trong khay cần chọn đích và mô tả trước khi gắn.
-          </p>
+      {!hideHeading && (
+        <div className="section-head" style={{ margin: 0 }}>
+          <div>
+            <h2>Ảnh từ tài liệu</h2>
+          </div>
         </div>
-      </div>
+      )}
 
       {dirty && (
         <p role="status" className="notice warn" style={{ margin: 0 }}>
@@ -178,7 +179,7 @@ export default function ImportedImageReview({
         </p>
       )}
 
-      <div className="row" style={{ alignItems: 'flex-end' }}>
+      <div className="row image-review-toolbar" style={{ alignItems: 'flex-end' }}>
         <label className="field" style={{ minWidth: 180 }}>
           Trạng thái
           <Select
@@ -201,10 +202,11 @@ export default function ImportedImageReview({
           type="button"
           className="btn"
           disabled={pending}
+          title="Tải lại trạng thái và phiên bản"
           onClick={() => setEpoch((e) => e + 1)}
         >
           <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-          Tải lại trạng thái và phiên bản
+          Tải lại
         </button>
       </div>
 
@@ -476,16 +478,12 @@ function CandidateCard({
             </button>
             {large &&
               createPortal(
-                <Modal
+                <ImageLightboxModal
                   title={String(c.locator.alt_hint || `Ảnh nguồn ${c.source_key}`)}
+                  src={apiUrl(`/api/v1/images/${c.asset_id}`)}
+                  alt={`Ảnh chờ rà ${c.source_key}`}
                   onClose={() => setLarge(false)}
-                >
-                  <img
-                    className="question-image-large"
-                    src={apiUrl(`/api/v1/images/${c.asset_id}`)}
-                    alt={`Ảnh chờ rà ${c.source_key}`}
-                  />
-                </Modal>,
+                />,
                 document.body,
               )}
           </>

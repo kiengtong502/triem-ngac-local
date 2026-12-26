@@ -1548,3 +1548,55 @@ def test_association_explanation_math_never_leaks_to_stem_or_choices():
 
     assert suggestions['p1:math:3'].reason == 'explanation_math'
     assert suggestions['p1:math:3'].targets == []
+
+
+def test_pdf_and_docx_side_by_side_captions_end_to_end(uploads, tmp_path):
+    from app.imports.worker import run_job
+    from test_import_image_pdf import _side_by_side_figures_pdf
+
+    # 1. PDF 2-column table with Hình 1 (circle) & Hình 2 (square)
+    pdf_path = tmp_path / 'side-by-side-captions.pdf'
+    _side_by_side_figures_pdf(pdf_path, bordered=True, include_captions=True)
+    resp = uploads.post(
+        '/api/v1/imports',
+        files={'file': (pdf_path.name, pdf_path.read_bytes())},
+        data={'request_id': str(uuid4()), 'role': 'questions'},
+    )
+    assert resp.status_code == 202, resp.text
+    job = resp.json()
+    result = run_job(UUID(job['id']))
+    assert result.state == 'succeeded' and result.image_counts == {'applied': 2}
+
+    qs = uploads.get(f"/api/v1/banks/{job['bank_id']}/questions").json()['items']
+    assert len(qs) == 1
+    q = qs[0]
+    assert [img['alt'] for img in q['stem_images']] == ['Hình 1', 'Hình 2']
+    assert ''.join(r['text'] for r in q['stem']) == 'Quan sát Hình 1 và Hình 2 dưới đây. Phát biểu nào đúng?'
+
+    # 2. DOCX 2-column table with Hình 1 & Hình 2
+    d = Document()
+    d.add_paragraph('Câu 2. Quan sát Hình 1 và Hình 2 dưới đây. Phát biểu nào đúng?')
+    table = d.add_table(rows=1, cols=2)
+    table.rows[0].cells[0].paragraphs[0].text = 'Hình 1'
+    table.rows[0].cells[0].add_paragraph().add_run().add_picture(BytesIO(png()))
+    table.rows[0].cells[1].paragraphs[0].text = 'Hình 2'
+    table.rows[0].cells[1].add_paragraph().add_run().add_picture(BytesIO(png()))
+    d.add_paragraph('A. Đúng')
+    d.add_paragraph('B. Sai')
+    out = BytesIO()
+    d.save(out)
+    resp2 = uploads.post(
+        '/api/v1/imports',
+        files={'file': ('side-by-side-captions.docx', out.getvalue())},
+        data={'request_id': str(uuid4()), 'role': 'questions'},
+    )
+    assert resp2.status_code == 202, resp2.text
+    job2 = resp2.json()
+    result2 = run_job(UUID(job2['id']))
+    assert result2.state == 'succeeded' and result2.image_counts == {'applied': 2}
+
+    qs2 = uploads.get(f"/api/v1/banks/{job2['bank_id']}/questions").json()['items']
+    assert len(qs2) == 1
+    q2 = qs2[0]
+    assert [img['alt'] for img in q2['stem_images']] == ['Hình 1', 'Hình 2']
+    assert ''.join(r['text'] for r in q2['stem']) == 'Quan sát Hình 1 và Hình 2 dưới đây. Phát biểu nào đúng?'

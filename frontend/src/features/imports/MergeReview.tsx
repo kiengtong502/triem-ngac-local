@@ -195,82 +195,67 @@ export default function MergeReview({
       <div className="section-head" style={{ margin: 0 }}>
         <div>
           <h2>Đối chiếu và ghép tệp đáp án</h2>
-          <p className="muted" style={{ margin: 0 }}>
-            Xem trước từng mục, giải quyết chỗ xung đột hoặc mơ hồ rồi mới áp dụng.
-          </p>
         </div>
       </div>
 
-      <form className="stack-sm" onSubmit={handlePreview}>
-        <div className="merge-preview-controls">
-          <div className="field">
-            {answerImports.length > 0 ? (
-              <>
-                <label htmlFor="merge-import-id">Tệp đáp án</label>
-                <Select
-                  id="merge-import-id"
-                  className="select"
-                  value={importId}
-                  onChange={(value) => setImportId(value)}
-                  options={[
-                    ...(importId && !answerImports.some((job) => job.id === importId)
-                      ? [{ value: importId, label: 'Tệp đáp án đã chọn' }]
-                      : []),
-                    ...answerImports.map((job) => {
-                      const label = job.filename || 'Tệp đáp án';
-                      const count = job.answer_entry_count ?? 0;
-                      const suffix = job.state === 'partial' ? ', hoàn tất một phần' : '';
-                      return {
-                        value: job.id,
-                        label: `${label} (${count} đáp án${suffix})`,
-                      };
-                    }),
-                  ]}
-                />
-              </>
-            ) : (
-              <>
-                <label htmlFor="merge-import-id">Mã tiến trình tệp đáp án</label>
-                <input
-                  id="merge-import-id"
-                  className="input mono"
-                  value={importId}
-                  onChange={(e) => setImportId(e.target.value)}
-                  placeholder="Nhập mã tiến trình đáp án"
-                  aria-describedby={!loadingImports ? 'merge-preview-help' : undefined}
-                />
-              </>
-            )}
+      {answerImports.length > 0 || importId ? (
+        <form className="stack-sm" onSubmit={handlePreview}>
+          <div className="merge-preview-controls">
+            <div className="field">
+              <label htmlFor="merge-import-id">Tệp đáp án</label>
+              <Select
+                id="merge-import-id"
+                className="select"
+                value={importId}
+                onChange={(value) => setImportId(value)}
+                options={[
+                  ...(importId && !answerImports.some((job) => job.id === importId)
+                    ? [{ value: importId, label: 'Tệp đáp án đã chọn' }]
+                    : []),
+                  ...answerImports.map((job) => {
+                    const label = job.filename || 'Tệp đáp án';
+                    const count = job.answer_entry_count ?? 0;
+                    const suffix = job.state === 'partial' ? ', hoàn tất một phần' : '';
+                    return {
+                      value: job.id,
+                      label: `${label} (${count} đáp án${suffix})`,
+                    };
+                  }),
+                ]}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="merge-scope-chapter">Phạm vi chương</label>
+              <Select
+                id="merge-scope-chapter"
+                className="select"
+                value={scopeChapterId}
+                onChange={(value) => setScopeChapterId(value)}
+                options={[
+                  { value: '', label: 'Cả bộ câu hỏi' },
+                  ...chapters.map((chapter) => ({
+                    value: chapter.id,
+                    label: chapter.title,
+                  })),
+                ]}
+              />
+            </div>
+
+            <button type="submit" className="btn btn-primary" disabled={loading}>
+              {loading ? 'Đang đối chiếu...' : 'Xem trước ghép đáp án'}
+            </button>
           </div>
-
-          <div className="field">
-            <label htmlFor="merge-scope-chapter">Phạm vi chương</label>
-            <Select
-              id="merge-scope-chapter"
-              className="select"
-              value={scopeChapterId}
-              onChange={(value) => setScopeChapterId(value)}
-              options={[
-                { value: '', label: 'Cả bộ câu hỏi' },
-                ...chapters.map((chapter) => ({
-                  value: chapter.id,
-                  label: chapter.title,
-                })),
-              ]}
-            />
-          </div>
-
-          <button type="submit" className="btn btn-primary" disabled={loading}>
-            {loading ? 'Đang đối chiếu...' : 'Xem trước ghép đáp án'}
-          </button>
-        </div>
-
-        {answerImports.length === 0 && !loadingImports && (
-          <p id="merge-preview-help" className="field-hint merge-preview-help">
-            Chưa có tệp đáp án nào hoàn tất. Hãy tải tệp ở mục &ldquo;Nhập thêm tệp&rdquo; hoặc nhập mã tiến trình.
-          </p>
-        )}
-      </form>
+        </form>
+      ) : loadingImports ? (
+        <p className="muted" style={{ margin: 0 }}>
+          Đang tải danh sách tệp đáp án...
+        </p>
+      ) : (
+        <p className="muted" style={{ margin: 0 }}>
+          Chưa có tệp đáp án riêng nào. Tải tệp đáp án ở tab <strong>Nhập thêm tệp</strong> để đối chiếu và ghép vào bộ câu hỏi này.
+        </p>
+      )}
 
       {error && (
         <div role="alert" className="alert">

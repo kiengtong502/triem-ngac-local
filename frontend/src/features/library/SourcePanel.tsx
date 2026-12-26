@@ -1,9 +1,11 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useState } from 'react';
 import { apiUrl } from '../../api/baseUrl';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
 import Select from '../../components/Select';
+import { buildPageSlots } from './BankList';
 import { formatBlockKind } from './issueLabels';
 import { TextRuns } from './TextRuns';
 
@@ -22,6 +24,11 @@ export default function SourcePanel({
   sources,
   activeSourceRefs = [],
 }: SourcePanelProps) {
+  const reducedMotion = useReducedMotion();
+  const segTransition = {
+    duration: reducedMotion ? 0 : 0.22,
+    ease: [0.22, 1, 0.36, 1] as const,
+  };
   const preferredDocId = activeSourceRefs[0]?.document_id ?? sources[0]?.id ?? '';
   const [selectedDocId, setSelectedDocId] = useState<string>(preferredDocId);
   const [page, setPage] = useState<number>(activeSourceRefs[0]?.page ?? 1);
@@ -43,6 +50,12 @@ export default function SourcePanel({
   const currentSource = useMemo(
     () => sources.find((s) => s.id === selectedDocId) ?? sources[0] ?? null,
     [sources, selectedDocId],
+  );
+
+  const pageCount = currentSource?.page_count ?? null;
+  const pageSlots = useMemo(
+    () => (pageCount && pageCount > 0 ? buildPageSlots(page, pageCount) : []),
+    [page, pageCount],
   );
 
   const highlightedBlockIds = useMemo(() => {
@@ -84,8 +97,6 @@ export default function SourcePanel({
 
   return (
     <aside className="stack" aria-label="Đối chiếu nguồn gốc">
-      <span className="field-hint">Tệp nguồn đã tải lên</span>
-
       {sources.length === 0 && (
         <p className="muted" style={{ margin: 0 }}>
           Bộ câu hỏi chưa có tệp nguồn.
@@ -113,30 +124,80 @@ export default function SourcePanel({
 
           {currentSource?.kind === 'pdf' ? (
             <div className="stack-sm">
-              <div className="row-between">
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  <ChevronLeft size={15} strokeWidth={1.75} aria-hidden="true" />
-                  Trang trước
-                </button>
-                <span className="tabular muted">
-                  Trang {page}
-                  {currentSource.page_count ? ` / ${currentSource.page_count}` : ''}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={Boolean(currentSource.page_count && page >= currentSource.page_count)}
-                  onClick={() => setPage((p) => p + 1)}
-                >
-                  Trang sau
-                  <ChevronRight size={15} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              </div>
+              {pageCount && pageCount > 1 ? (
+                <LayoutGroup id={`source-pagination-${currentSource.id}`}>
+                  <nav
+                    className="pagination source-pagination"
+                    data-long={String(pageCount > 7)}
+                    aria-label="Phân trang tài liệu nguồn"
+                  >
+                    <button
+                      type="button"
+                      disabled={page <= 1}
+                      aria-label="Trang trước"
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    >
+                      <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                    {pageSlots.map((slot, idx) =>
+                      slot === '…' ? (
+                        <span key={`dots-${idx}`} className="dots" aria-hidden="true">
+                          …
+                        </span>
+                      ) : (
+                        <button
+                          key={slot}
+                          type="button"
+                          aria-current={slot === page ? 'page' : undefined}
+                          aria-label={`Trang ${slot}`}
+                          onClick={() => setPage(slot)}
+                        >
+                          {slot === page && (
+                            <motion.span
+                              layoutId={`source-pagination-active-${currentSource.id}`}
+                              className="pagination-active-bg"
+                              transition={segTransition}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="pagination-label">{slot}</span>
+                        </button>
+                      ),
+                    )}
+                    <button
+                      type="button"
+                      disabled={page >= pageCount}
+                      aria-label="Trang sau"
+                      onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+                    >
+                      <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </nav>
+                </LayoutGroup>
+              ) : !pageCount ? (
+                <div className="row-between">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={page <= 1}
+                    aria-label="Trang trước"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    <ChevronLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+                    Trang trước
+                  </button>
+                  <span className="tabular muted">Trang {page}</span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-label="Trang sau"
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    Trang sau
+                    <ChevronRight size={15} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
               <img
                 src={apiUrl(`/api/v1/sources/${currentSource.id}/pages/${page}.png`)}
                 alt={`Trang ${page} của ${currentSource.filename}`}

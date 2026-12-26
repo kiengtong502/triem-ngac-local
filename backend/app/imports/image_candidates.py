@@ -197,7 +197,28 @@ def _clean_and_resolve_math_issues(session, job, document, newly_applied_math, p
     return resolved_keys
 
 
-def persist_candidates(session, job, document, extraction, suggestions, *, finalize=True, pdf_path=None):
+def _strip_matched_captions_from_stems(session, job, caption_removals, newly_applied_stem_keys):
+    from app.imports.images.association import strip_matched_captions_from_runs
+    from app.imports.schemas import TextRun
+
+    if not caption_removals or not newly_applied_stem_keys:
+        return
+    for q_id, pairs in caption_removals.items():
+        labels = [label for source_key, label in pairs if (q_id, source_key) in newly_applied_stem_keys]
+        if not labels:
+            continue
+        q = session.get(Question, q_id, populate_existing=True)
+        if not q or q.bank_id != job.bank_id:
+            continue
+        runs = [TextRun.model_validate(r) for r in (q.stem or [])]
+        cleaned = strip_matched_captions_from_runs(runs, labels)
+        serialized = [r.model_dump(mode='json') for r in cleaned]
+        if serialized != list(q.stem or []):
+            q.stem = serialized
+            q.revision += 1
+
+
+def persist_candidates(session, job, document, extraction, suggestions, *, finalize=True, pdf_path=None, caption_removals=None):
     from uuid import uuid5
     from io import BytesIO
     from dataclasses import asdict
@@ -206,6 +227,7 @@ def persist_candidates(session, job, document, extraction, suggestions, *, final
     from app.imports.images.pdf import math_region_key
     suggestions = {s.source_key: asdict(s) for s in suggestions}
     newly_applied_math: list[tuple[UUID, UUID | None, str, int, tuple[float, float, float, float], str]] = []
+    newly_applied_stem_keys: set[tuple[UUID, str]] = set()
     for source_order, occurrence in enumerate(extraction.occurrences):
         identifier = uuid5(document.id, f'{extraction.extractor_version}:{occurrence.locator.source_key}')
         bank = lock_bank(session, job.bank_id)
@@ -250,6 +272,10 @@ def persist_candidates(session, job, document, extraction, suggestions, *, final
         if suggestion:
             suggestion = json.loads(json.dumps(suggestion, default=str))
         state, applied_targets = _auto_attach_confident(session, bank, document, occurrence, asset, suggestion, finalize=finalize)
+        if state == 'applied' and occurrence.locator.part != 'math_expression':
+            for t in applied_targets:
+                if t.get('choice_id') is None and t.get('field') != 'explanation':
+                    newly_applied_stem_keys.add((UUID(str(t['question_id'])), occurrence.locator.source_key))
         if (state == 'applied' and occurrence.locator.part == 'math_expression'
                 and occurrence.locator.page is not None and occurrence.locator.bbox is not None
                 and asset is not None and len(applied_targets) == 1):
@@ -274,6 +300,8 @@ def persist_candidates(session, job, document, extraction, suggestions, *, final
     if not finalize:
         return
     lock_bank(session, job.bank_id)
+    if document.role == 'questions' and caption_removals and newly_applied_stem_keys:
+        _strip_matched_captions_from_stems(session, job, caption_removals, newly_applied_stem_keys)
     resolved_math_keys = set()
     if document.kind == 'pdf' and document.role == 'questions':
         resolved_math_keys = _clean_and_resolve_math_issues(

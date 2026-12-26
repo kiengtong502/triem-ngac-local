@@ -30,7 +30,7 @@ it.each(['pending', 'rejected'])('renders public content while dependencies are 
   );
 
   expect(
-    await screen.findByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sạch.' }),
+    await screen.findByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sẵn sàng ôn tập.' }),
   ).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Bắt đầu từ tài liệu' })).toHaveAttribute('href', '/import');
   expect(screen.getByRole('heading', { name: 'Làm gì được với Triếm Ngặc' })).toBeInTheDocument();
@@ -142,7 +142,7 @@ it('keeps the homepage public and opens Data & Settings popover from the rail', 
   expect(within(settingsMenu).getByRole('menuitem', { name: /Tải bản sao dữ liệu/ })).toBeInTheDocument();
   expect(within(settingsMenu).getByRole('menuitem', { name: /Giao diện:/ })).toBeInTheDocument();
   expect(
-    screen.getByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sạch.' }),
+    screen.getByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sẵn sàng ôn tập.' }),
   ).toBeInTheDocument();
 });
 
@@ -154,7 +154,7 @@ it('switches interactive hero demo tabs and evaluates quiz choices', async () =>
     </MemoryRouter>,
   );
 
-  await screen.findByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sạch.' });
+  await screen.findByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sẵn sàng ôn tập.' });
   const rawTab = screen.getByRole('tab', { name: 'Đề gốc' });
   const cleanTab = screen.getByRole('tab', { name: 'Đã tách' });
   const quizTab = screen.getByRole('tab', { name: 'Làm thử' });
@@ -213,7 +213,7 @@ it('navigates between home and /banks without unmounting rail or flashing Health
   expect(initialBottomNav).toBeInTheDocument();
 
   fireEvent.click(within(initialRail as HTMLElement).getByRole('link', { name: 'Trang chủ' }));
-  await screen.findByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sạch.' });
+  await screen.findByRole('heading', { name: 'Chuyển đề trắc nghiệm thành kho câu hỏi sẵn sàng ôn tập.' });
   expect(screen.getByRole('contentinfo')).toBeInTheDocument();
   expect(document.querySelector('aside.rail')).toBe(initialRail);
   expect(document.querySelector('nav.bottom-nav')).toBe(initialBottomNav);

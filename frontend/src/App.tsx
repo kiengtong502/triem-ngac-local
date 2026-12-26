@@ -30,7 +30,7 @@ function ImportPage() {
     return () => { active = false; };
   }, []);
   return (
-    <div className="page-narrow stack">
+    <div className="page-narrow import-page stack">
       <div className="page-head"><h1>Nhập tài liệu</h1></div>
       <ImportForm banks={banks} />
     </div>

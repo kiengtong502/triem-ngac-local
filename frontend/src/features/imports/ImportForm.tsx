@@ -1,6 +1,4 @@
 import {
-  Check,
-  ChevronRight,
   FileText,
   Plus,
   Upload,
@@ -10,6 +8,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, ApiError, createRequestId } from '../../api/client';
 import type { components } from '../../api/types';
 import AccordionSection from '../../components/AccordionSection';
+import ImportSteps from '../../components/ImportSteps';
 import Select from '../../components/Select';
 
 type BankSummary = components['schemas']['BankSummary'];
@@ -188,13 +187,7 @@ export default function ImportForm({
 
   return (
     <section className="import-wrap" aria-label="Nhập tài liệu">
-      <div className="steps-inline" aria-label="Các bước nhập tài liệu">
-        <span className={!submitting ? 'active' : undefined}>1 · Chọn tài liệu</span>
-        <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
-        <span className={submitting ? 'active' : undefined}>2 · Gửi và xử lý</span>
-        <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
-        <span>3 · Rà kết quả</span>
-      </div>
+      <ImportSteps currentStep={0} />
 
       <form className="stack" onSubmit={handleSubmit}>
         <div className="u032">
@@ -294,26 +287,12 @@ export default function ImportForm({
 
         {role === 'questions' ? (
           <section className="optional-answer" aria-label="Tệp đáp án tùy chọn">
-            <button
-              type="button"
-              className="optional-toggle"
-              aria-expanded={answerOpen}
-              aria-controls="answer-panel"
-              onClick={() => setAnswerOpen((open) => !open)}
+            <AccordionSection
+              title="Có tệp đáp án riêng?"
+              badge={answerFile ? <span className="badge">Đã chọn tệp</span> : undefined}
+              open={answerOpen}
+              onToggle={setAnswerOpen}
             >
-              <ChevronRight
-                size={16}
-                strokeWidth={1.75}
-                className="optional-chevron"
-                aria-hidden="true"
-              />
-              <span>Có tệp đáp án riêng?</span>
-              {answerFile && <span className="badge">Đã chọn tệp</span>}
-            </button>
-            <p className="field-hint">
-              Nếu đáp án đã nằm trong tệp đề, không cần tải thêm tệp này.
-            </p>
-            <div id="answer-panel" hidden={!answerOpen}>
               <input
                 ref={answerInputRef}
                 id="import-answer-file"
@@ -390,7 +369,7 @@ export default function ImportForm({
                   </p>
                 </div>
               )}
-            </div>
+            </AccordionSection>
           </section>
         ) : (
           answerFile && (
@@ -419,11 +398,6 @@ export default function ImportForm({
                 { value: 'answer_key', label: 'Tệp đáp án riêng (ghép bổ sung)' },
               ]}
             />
-            {role === 'answer_key' && (
-              <span className="field-hint">
-                Đáp án riêng cần chọn bộ câu hỏi đích; không dùng thêm tệp đính kèm thứ hai.
-              </span>
-            )}
           </div>
 
           <div className="field">
@@ -489,7 +463,7 @@ export default function ImportForm({
               'Đang tải lên...'
             ) : (
               <>
-                <Check size={17} strokeWidth={1.75} aria-hidden="true" />
+                <Upload size={17} strokeWidth={1.75} aria-hidden="true" />
                 Tải lên và xử lý
               </>
             )}

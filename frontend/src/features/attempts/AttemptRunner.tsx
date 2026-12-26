@@ -385,16 +385,6 @@ function AttemptRunnerSession() {
   }
 
   const answeredCount = session.items.filter((it) => it.selected_choice_id !== null).length;
-  const stateValues = Object.values(saveStates);
-  const overallSaveStatus = stateValues.includes('error')
-    ? 'Có câu chưa lưu được'
-    : stateValues.includes('saving')
-      ? 'Đang lưu…'
-      : stateValues.includes('saved')
-        ? 'Đã lưu'
-        : session.mode === 'practice'
-          ? 'Tự ôn tập'
-          : 'Thi thử';
 
   function jumpTo(questionNumber: number) {
     if (navOpen) {
@@ -462,56 +452,22 @@ function AttemptRunnerSession() {
       headerTask={
         <div className="attempt-title">
           <strong>{session.exam_title}</strong>
-          <small id="save-status">
-            {session.mode === 'practice' ? 'Tự ôn tập' : 'Thi thử'} ·{' '}
-            {overallSaveStatus}
-          </small>
         </div>
       }
+      focusActionsClassName="focus-actions-nav-only"
       focusActions={
-        <>
-          <div className="actions">
-            {remainingSeconds !== null ? (
-              <span
-                className={`timer tabular${remainingSeconds <= 60 ? ' danger' : ''}`}
-                data-testid="attempt-timer"
-                aria-live="off"
-              >
-                Còn lại: {formatRemaining(remainingSeconds)}
-              </span>
-            ) : (
-              <span className="timer tabular">Không giới hạn</span>
-            )}
-            <span className="focus-progress mono tabular">
-              Đã trả lời {answeredCount}/{session.items.length} câu
-            </span>
-          </div>
-          <div className="actions">
-            <button
-              type="button"
-              className="btn focus-nav-trigger"
-              aria-haspopup="dialog"
-              aria-expanded={navOpen}
-              onClick={() => setNavOpen(true)}
-            >
-              <LayoutGrid size={16} strokeWidth={1.75} aria-hidden="true" />
-              Danh sách câu
-            </button>
-            {showBackLink && (
-              <Link className="btn focus-back" to={backTo}>
-                {backLabel}
-              </Link>
-            )}
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={submitting}
-              onClick={() => void handleManualSubmit()}
-            >
-              {submitting ? 'Đang nộp bài…' : 'Nộp bài'}
-            </button>
-          </div>
-        </>
+        <div className="actions">
+          <button
+            type="button"
+            className="btn focus-nav-trigger"
+            aria-haspopup="dialog"
+            aria-expanded={navOpen}
+            onClick={() => setNavOpen(true)}
+          >
+            <LayoutGrid size={16} strokeWidth={1.75} aria-hidden="true" />
+            Danh sách câu
+          </button>
+        </div>
       }
     >
       <h1 className="sr-only">{session.exam_title}</h1>
@@ -571,6 +527,21 @@ function AttemptRunnerSession() {
                             Thử lưu lại
                           </button>
                         </>
+                      )}
+                      {session.mode === 'practice' && !item.checked && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={
+                            !item.selected_choice_id ||
+                            checkingItemId === item.id ||
+                            saveState === 'saving' ||
+                            submitting
+                          }
+                          onClick={() => void handleCheckItem(item)}
+                        >
+                          {checkingItemId === item.id ? 'Đang kiểm tra…' : 'Kiểm tra câu này'}
+                        </button>
                       )}
                     </div>
                   </div>
@@ -637,24 +608,6 @@ function AttemptRunnerSession() {
                     })}
                   </div>
 
-                  {session.mode === 'practice' && !item.checked && (
-                    <div className="actions">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={
-                          !item.selected_choice_id ||
-                          checkingItemId === item.id ||
-                          saveState === 'saving' ||
-                          submitting
-                        }
-                        onClick={() => void handleCheckItem(item)}
-                      >
-                        {checkingItemId === item.id ? 'Đang kiểm tra…' : 'Kiểm tra câu này'}
-                      </button>
-                    </div>
-                  )}
-
                   {item.checked && item.explanation && item.explanation.length > 0 && (
                     <div className="attempt-explanation stack-sm">
                       <strong>Giải thích</strong>
@@ -673,12 +626,44 @@ function AttemptRunnerSession() {
           </div>
 
           <aside className="attempt-nav" aria-label="Điều hướng câu hỏi">
-            <strong>Đi tới câu</strong>
-            {questionNav}
-            <p className="field-hint tabular" style={{ margin: 0 }}>
-              Đã chọn {answeredCount}/{session.items.length} câu
-            </p>
-            {navLegend}
+            <div className="attempt-nav-questions">
+              <strong>Danh sách câu</strong>
+              {questionNav}
+              {navLegend}
+            </div>
+            <div className="attempt-summary-controls">
+              <div className="attempt-summary-meta">
+                {remainingSeconds !== null ? (
+                  <span
+                    className={`timer tabular${remainingSeconds <= 60 ? ' danger' : ''}`}
+                    data-testid="attempt-timer"
+                    aria-live="off"
+                  >
+                    Còn lại: {formatRemaining(remainingSeconds)}
+                  </span>
+                ) : (
+                  <span className="timer tabular">Không giới hạn</span>
+                )}
+                <span className="focus-progress mono tabular">
+                  Đã trả lời {answeredCount}/{session.items.length} câu
+                </span>
+              </div>
+              <div className="attempt-summary-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-block"
+                  disabled={submitting}
+                  onClick={() => void handleManualSubmit()}
+                >
+                  {submitting ? 'Đang nộp bài…' : 'Nộp bài'}
+                </button>
+                {showBackLink && (
+                  <Link className="btn btn-block focus-back" to={backTo}>
+                    {backLabel}
+                  </Link>
+                )}
+              </div>
+            </div>
           </aside>
         </div>
       </div>

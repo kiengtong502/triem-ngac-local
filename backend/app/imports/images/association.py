@@ -1,5 +1,452 @@
 """Conservative evidence-based suggestions; never mutates question references."""
-from .types import ImageSuggestion, ImageTarget
+from collections import Counter
+from dataclasses import replace
+import re
+
+from .types import ImageExtractionResult, ImageSuggestion, ImageTarget
+
+_CAPTION_MAX_LEN = 40
+_CAPTION_PREFIX_MAX_LEN = 24
+_HS = r'[^\S\r\n]'
+_CAPTION_BLOCKLIST_RE = re.compile(
+    r'^(?:'
+    rf'(?:Câu|Bài|Phần|Chương|Mục|Đáp{_HS}+án|Lời{_HS}+giải|Hướng{_HS}+dẫn|Trang|Điểm|Chọn|Số)(?=$|{_HS}|[:.])'
+    rf'|[A-D]{_HS}*[.):](?=$|{_HS})'
+    r')',
+    re.IGNORECASE,
+)
+_CAPTION_KNOWN_PREFIX = (
+    r'(?:'
+    rf'Hình{_HS}+minh{_HS}+họa|Hình{_HS}+(?:ảnh|vẽ)|Hình'
+    r'|Figure|Fig\.?'
+    rf'|Biểu{_HS}+đồ|Đồ{_HS}+thị|Sơ{_HS}+đồ|Lược{_HS}+đồ|Bản{_HS}+đồ'
+    rf'|Biển{_HS}+báo|Biển'
+    rf'|Thí{_HS}+nghiệm|Cấu{_HS}+trúc|Mô{_HS}+hình'
+    r'|Ảnh|Bảng|Mẫu|Vật|Khối|Mạch|Tranh|Tấm|Cốc|Ống|Bình'
+    r')'
+)
+_CAPTION_NUM_SUFFIX = r'\d+[a-zA-Z]?(?:\.\d+[a-zA-Z]?)?'
+_CAPTION_ROMAN_SUFFIX = r'(?-i:III|II|IV|I|V)'
+_CAPTION_ALPHA_SUFFIX = r'[a-zA-Z]'
+_CAPTION_KNOWN_BODY = (
+    rf'(?P<k_prefix>{_CAPTION_KNOWN_PREFIX})'
+    rf'(?:{_HS}*{_CAPTION_NUM_SUFFIX}|{_HS}+(?:{_CAPTION_ROMAN_SUFFIX}|{_CAPTION_ALPHA_SUFFIX}))'
+    rf'(?:{_HS}*[:.])?'
+)
+_CAPTION_GENERAL_PREFIX = rf'[^\W\d_]{{2,}}(?:{_HS}+[^\W\d_]{{2,}})?'
+_CAPTION_GENERAL_BODY = (
+    rf'(?P<g_prefix>{_CAPTION_GENERAL_PREFIX})'
+    rf'{_HS}+(?:{_CAPTION_NUM_SUFFIX}|{_CAPTION_ROMAN_SUFFIX}|{_CAPTION_ALPHA_SUFFIX})'
+    rf'(?:{_HS}*[:.])?'
+)
+_CAPTION_SINGLE_RE = re.compile(
+    rf'^(?:{_CAPTION_KNOWN_BODY}|{_CAPTION_GENERAL_BODY})$',
+    re.IGNORECASE,
+)
+_CAPTION_TOKEN_RE = re.compile(
+    rf'(?:(?<=^)|(?<={_HS}))(?:{_CAPTION_KNOWN_BODY}|{_CAPTION_GENERAL_BODY})(?=$|{_HS})',
+    re.IGNORECASE,
+)
+_STEM_CAPTION_REASONS = frozenset({'inline_stem', 'page_continuation', 'shared_context', 'table_cell'})
+_PDF_CAPTION_MAX_V_GAP = 110.0
+
+
+def normalize_caption_label(raw: str) -> str:
+    label = re.sub(r'\s+', ' ', (raw or '').strip())
+    return re.sub(r'\s*[:.]\s*$', '', label).strip()
+
+
+def _is_valid_caption_match(match: re.Match[str]) -> bool:
+    token = match.group(0).strip()
+    if not token or len(token) > _CAPTION_MAX_LEN:
+        return False
+    if _CAPTION_BLOCKLIST_RE.match(token):
+        return False
+    g_prefix = match.group('g_prefix')
+    if g_prefix is not None and len(g_prefix.strip()) > _CAPTION_PREFIX_MAX_LEN:
+        return False
+    return True
+
+
+def extract_standalone_captions(text: str) -> list[tuple[str, int, int]]:
+    """Return [(clean_label, start, end)] only if the entire line consists of standalone caption labels."""
+    stripped = text.strip()
+    if not stripped:
+        return []
+    if len(stripped) <= _CAPTION_MAX_LEN:
+        single = _CAPTION_SINGLE_RE.fullmatch(stripped)
+        if single and _is_valid_caption_match(single):
+            lead = len(text) - len(text.lstrip())
+            return [(normalize_caption_label(stripped), lead, lead + len(stripped))]
+    matches = list(_CAPTION_TOKEN_RE.finditer(text))
+    if len(matches) < 2:
+        return []
+    if text[:matches[0].start()].strip() or text[matches[-1].end():].strip():
+        return []
+    for prev, nxt in zip(matches, matches[1:]):
+        if prev.end() >= nxt.start() or text[prev.end():nxt.start()].strip():
+            return []
+    results: list[tuple[str, int, int]] = []
+    for m in matches:
+        if not _is_valid_caption_match(m):
+            return []
+        token = m.group(0).strip()
+        results.append((normalize_caption_label(token), m.start(), m.end()))
+    return results
+
+
+def is_standalone_figure_caption(text: str) -> bool:
+    lines = [line for line in (text or '').splitlines() if line.strip()]
+    return bool(lines) and all(extract_standalone_captions(line) for line in lines)
+
+
+def strip_matched_captions_from_runs(runs, labels: list[str]):
+    """Remove only matched standalone caption lines/tokens from stem runs, preserving natural prose."""
+    from app.imports.images.pdf import _collapse_line_runs, _split_runs_lines
+    from app.imports.parser import slice_runs
+    from app.imports.schemas import TextRun
+
+    if not runs or not labels:
+        return runs
+    remaining = Counter(normalize_caption_label(lbl).casefold() for lbl in labels if (lbl or '').strip())
+    if not remaining:
+        return runs
+
+    lines = _split_runs_lines(runs)
+    kept_reversed: list[list[TextRun]] = []
+    for content, line_runs in reversed(lines):
+        captions = extract_standalone_captions(content)
+        if not captions:
+            kept_reversed.append(line_runs)
+            continue
+        matched_spans: list[tuple[int, int]] = []
+        for label, start, end in reversed(captions):
+            key = label.casefold()
+            if remaining[key] > 0:
+                remaining[key] -= 1
+                matched_spans.append((start, end))
+        if not matched_spans:
+            kept_reversed.append(line_runs)
+            continue
+        if len(matched_spans) == len(captions):
+            continue
+        matched_spans.sort()
+        rebuilt: list[TextRun] = []
+        cursor = 0
+        for s, e in matched_spans:
+            if cursor < s:
+                rebuilt.extend(slice_runs(line_runs, cursor, s))
+            cursor = e
+        if cursor < len(content):
+            rebuilt.extend(slice_runs(line_runs, cursor, len(content)))
+        collapsed = _collapse_line_runs(rebuilt)
+        if collapsed:
+            kept_reversed.append(collapsed)
+
+    kept_lines = list(reversed(kept_reversed))
+    out: list[TextRun] = []
+    for line_runs in kept_lines:
+        if out:
+            out.append(TextRun(text='\n'))
+        out.extend(line_runs)
+    return out
+
+
+def _pdf_multi_caption_boxes(
+    block,
+    line_text: str,
+    captions: list[tuple[str, int, int]],
+    page_chars_cache: dict[int, list[dict]],
+    pdf_path,
+) -> list[tuple[str, tuple[float, float, float, float]]]:
+    bbox = tuple(float(v) for v in block.source.bbox)
+    bx0, by0, bx1, by1 = bbox
+    page_num = block.source.page
+    if pdf_path is not None and page_num is not None:
+        if page_num not in page_chars_cache:
+            try:
+                import pdfplumber
+                with pdfplumber.open(pdf_path) as pdf:
+                    if 1 <= page_num <= len(pdf.pages):
+                        page = pdf.pages[page_num - 1]
+                        try:
+                            page_chars_cache[page_num] = list(page.dedupe_chars().chars)
+                        finally:
+                            page.flush_cache()
+                            page.get_textmap.cache_clear()
+                    else:
+                        page_chars_cache[page_num] = []
+            except Exception:
+                page_chars_cache[page_num] = []
+        chars = [
+            c for c in page_chars_cache.get(page_num, ())
+            if bx0 - 2.0 <= (float(c['x0']) + float(c['x1'])) / 2.0 <= bx1 + 2.0
+            and by0 - 2.0 <= (float(c['top']) + float(c['bottom'])) / 2.0 <= by1 + 2.0
+        ]
+        if chars:
+            from app.imports.readers.pdf import _line_text_with_char_spans
+            pdf_line, spans = _line_text_with_char_spans(chars)
+            pdf_captions = extract_standalone_captions(pdf_line)
+            if len(pdf_captions) == len(captions):
+                exact: list[tuple[str, tuple[float, float, float, float]]] = []
+                for label, s, e in pdf_captions:
+                    hit = [ch for ch, cs, ce in spans if ce > s and cs < e]
+                    if hit:
+                        exact.append((
+                            label,
+                            (
+                                min(float(ch['x0']) for ch in hit),
+                                min(float(ch['top']) for ch in hit),
+                                max(float(ch['x1']) for ch in hit),
+                                max(float(ch['bottom']) for ch in hit),
+                            ),
+                        ))
+                if len(exact) == len(captions):
+                    return exact
+    total_len = max(1, len(line_text))
+    width = max(1.0, bx1 - bx0)
+    return [
+        (label, (bx0 + width * (s / total_len), by0, bx0 + width * (e / total_len), by1))
+        for label, s, e in captions
+    ]
+
+
+def _match_pdf_captions(
+    candidates: list[tuple[str, tuple[float, float, float, float], str]],
+    occurrences: list[tuple[int, object]],
+) -> list[tuple[int, str, str]]:
+    """Greedy 1-to-1 nearest matching between PDF caption bboxes and image bboxes."""
+    edges: list[tuple[tuple, int, int]] = []
+    for c_idx, (label, cb, _bid) in enumerate(candidates):
+        cx0, cy0, cx1, cy1 = cb
+        ccx = (cx0 + cx1) / 2.0
+        for o_idx, (_occ_i, occ) in enumerate(occurrences):
+            ib = occ.locator.bbox
+            if not ib or len(ib) != 4:
+                continue
+            ix0, iy0, ix1, iy1 = (float(v) for v in ib)
+            if cy1 <= iy0:
+                v_gap = iy0 - cy1
+            elif cy0 >= iy1:
+                v_gap = cy0 - iy1
+            else:
+                v_overlap = min(iy1, cy1) - max(iy0, cy0)
+                if v_overlap > 8.0:
+                    continue
+                v_gap = 0.0
+            if v_gap > _PDF_CAPTION_MAX_V_GAP:
+                continue
+            h_gap = 0.0 if (cx0 <= ix1 and cx1 >= ix0) else max(cx0 - ix1, ix0 - cx1)
+            img_w = max(1.0, ix1 - ix0)
+            h_center_dist = abs(ccx - (ix0 + ix1) / 2.0)
+            if h_gap > max(72.0, img_w * 0.6) or h_center_dist > max(140.0, img_w * 0.85):
+                continue
+            score = (
+                0 if h_gap == 0.0 else 1,
+                round(v_gap + h_gap * 1.5 + h_center_dist * 0.35, 2),
+                round(cy0, 2),
+                round(cx0, 2),
+                round(iy0, 2),
+                round(ix0, 2),
+            )
+            edges.append((score, c_idx, o_idx))
+    edges.sort(key=lambda item: item[0])
+    used_c: set[int] = set()
+    used_o: set[int] = set()
+    matches: list[tuple[int, str, str]] = []
+    for _score, c_idx, o_idx in edges:
+        if c_idx in used_c or o_idx in used_o:
+            continue
+        used_c.add(c_idx)
+        used_o.add(o_idx)
+        label, _cb, bid = candidates[c_idx]
+        occ_i = occurrences[o_idx][0]
+        matches.append((occ_i, label, bid))
+    return matches
+
+
+def apply_image_captions(document, parsed, result, suggestions, *, pdf_path=None):
+    """Attach nearby standalone figure captions to empty alt_hint and report matched stem removals."""
+    if not result.occurrences or not suggestions or not parsed.questions:
+        return result, {}
+
+    blocks_by_id = {b.id: b for b in document.blocks}
+    block_by_order = {b.order: b for b in document.blocks}
+    questions_by_id = {q.id: q for q in parsed.questions}
+    suggestions_by_key = {s.source_key: s for s in suggestions}
+    exp_bids, _ = _explanation_block_ids_by_question(document, parsed)
+
+    # Group eligible non-math stem occurrences with empty alt_hint by owning question.
+    occ_by_q: dict[object, list[tuple[int, object]]] = {}
+    for occ_idx, occ in enumerate(result.occurrences):
+        if occ.error_code or (occ.alt_hint or '').strip():
+            continue
+        loc = occ.locator
+        if loc.part == 'math_expression':
+            continue
+        suggestion = suggestions_by_key.get(loc.source_key)
+        if not suggestion or suggestion.reason not in _STEM_CAPTION_REASONS or not suggestion.targets:
+            continue
+        if any(t.choice_id is not None for t in suggestion.targets):
+            continue
+        owner_id = suggestion.targets[0].question_id
+        if owner_id not in questions_by_id:
+            continue
+        occ_by_q.setdefault(owner_id, []).append((occ_idx, occ))
+
+    if not occ_by_q:
+        return result, {}
+
+    updated_occurrences = list(result.occurrences)
+    removals_by_q: dict[object, list[tuple[str, str]]] = {}
+    page_chars_cache: dict[int, list[dict]] = {}
+
+    docx_anchors_by_key = {
+        a.get('source_key'): a for a in document.anchors if a.get('kind') == 'docx'
+    }
+    docx_image_block_ids = {
+        bid for a in document.anchors if a.get('kind') == 'docx' for bid in a.get('block_ids', ())
+    }
+    docx_table_block_ids = {
+        bid for a in document.anchors if a.get('kind') == 'docx' for bid in a.get('cell_block_ids', ())
+    }
+
+    for q_id, q_occs in occ_by_q.items():
+        q = questions_by_id[q_id]
+        q_bids = {bid for r in q.source_refs for bid in r.block_ids}
+        choice_bids = {bid for c in q.choices for r in c.source_refs for bid in r.block_ids}
+        stem_bids = q_bids - choice_bids - exp_bids
+
+        pdf_by_page: dict[int, list[tuple[int, object]]] = {}
+        docx_occs: list[tuple[int, object]] = []
+        for occ_idx, occ in q_occs:
+            if occ.locator.kind == 'pdf' and occ.locator.page is not None and occ.locator.bbox:
+                pdf_by_page.setdefault(int(occ.locator.page), []).append((occ_idx, occ))
+            elif occ.locator.kind == 'docx':
+                docx_occs.append((occ_idx, occ))
+
+        # PDF caption matching per page
+        for page_num, page_occs in pdf_by_page.items():
+            candidates: list[tuple[str, tuple[float, float, float, float], str]] = []
+            stem_page_blocks = sorted(
+                (
+                    blocks_by_id[bid] for bid in stem_bids
+                    if bid in blocks_by_id
+                    and blocks_by_id[bid].source.page == page_num
+                    and blocks_by_id[bid].source.bbox
+                ),
+                key=lambda b: b.order,
+            )
+            for block in stem_page_blocks:
+                text = ''.join(r.text for r in block.runs)
+                if block.kind == 'table_row' and block.cells:
+                    cell_captions = [
+                        (ci, extract_standalone_captions(cell.strip()))
+                        for ci, cell in enumerate(block.cells)
+                        if cell and cell.strip()
+                    ]
+                    if cell_captions and all(len(caps) == 1 for _, caps in cell_captions):
+                        bx0, by0, bx1, by1 = (float(v) for v in block.source.bbox)
+                        col_w = max(1.0, (bx1 - bx0) / max(1, len(block.cells)))
+                        for ci, caps in cell_captions:
+                            label = caps[0][0]
+                            candidates.append((label, (bx0 + ci * col_w, by0, bx0 + (ci + 1) * col_w, by1), block.id))
+                        continue
+                lines = [ln for ln in text.splitlines() if ln.strip()]
+                if len(lines) != 1:
+                    continue
+                captions = extract_standalone_captions(lines[0])
+                if not captions:
+                    continue
+                if len(captions) == 1:
+                    candidates.append((captions[0][0], tuple(float(v) for v in block.source.bbox), block.id))
+                else:
+                    for label, sub_box in _pdf_multi_caption_boxes(
+                        block, lines[0], captions, page_chars_cache, pdf_path,
+                    ):
+                        candidates.append((label, sub_box, block.id))
+
+            if candidates:
+                for occ_idx, label, _bid in _match_pdf_captions(candidates, page_occs):
+                    occ = updated_occurrences[occ_idx]
+                    updated_occurrences[occ_idx] = replace(occ, alt_hint=label)
+                    removals_by_q.setdefault(q_id, []).append((occ.locator.source_key, label))
+
+        # DOCX caption matching (same paragraph, same table cell, adjacent table-column cell, or adjacent stem paragraph)
+        if docx_occs:
+            used_docx_bids: set[str] = set()
+            for occ_idx, occ in docx_occs:
+                loc = occ.locator
+                anchor = docx_anchors_by_key.get(loc.source_key, {})
+                occ_bid = loc.block_ids[0] if len(loc.block_ids) == 1 else None
+                occ_block = blocks_by_id.get(occ_bid) if occ_bid else None
+                occ_order = occ_block.order if occ_block else None
+
+                matched: tuple[str, str] | None = None
+
+                # 1. Same paragraph text is a standalone single caption
+                if occ_bid and occ_bid in stem_bids and occ_bid not in used_docx_bids and occ_block is not None:
+                    caps = extract_standalone_captions(''.join(r.text for r in occ_block.runs))
+                    if len(caps) == 1:
+                        matched = (caps[0][0], occ_bid)
+
+                # 2. Same table cell
+                if matched is None and anchor.get('cell_block_ids'):
+                    cell_cands = []
+                    for bid in anchor['cell_block_ids']:
+                        if bid not in stem_bids or bid in used_docx_bids:
+                            continue
+                        if bid in docx_image_block_ids and bid != occ_bid:
+                            continue
+                        blk = blocks_by_id.get(bid)
+                        if not blk:
+                            continue
+                        caps = extract_standalone_captions(''.join(r.text for r in blk.runs))
+                        if len(caps) == 1:
+                            dist = abs(blk.order - occ_order) if occ_order is not None else 0
+                            cell_cands.append((dist, blk.order, caps[0][0], bid))
+                    if cell_cands:
+                        cell_cands.sort()
+                        matched = (cell_cands[0][2], cell_cands[0][3])
+
+                # 3. Adjacent row in same table column
+                if matched is None and anchor.get('col_adjacent_block_ids'):
+                    col_cands = []
+                    for bid in anchor['col_adjacent_block_ids']:
+                        if bid not in stem_bids or bid in used_docx_bids or bid in docx_image_block_ids:
+                            continue
+                        blk = blocks_by_id.get(bid)
+                        if not blk:
+                            continue
+                        caps = extract_standalone_captions(''.join(r.text for r in blk.runs))
+                        if len(caps) == 1:
+                            dist = abs(blk.order - occ_order) if occ_order is not None else 0
+                            col_cands.append((dist, blk.order, caps[0][0], bid))
+                    if col_cands:
+                        col_cands.sort()
+                        matched = (col_cands[0][2], col_cands[0][3])
+
+                # 4. Immediately adjacent non-table stem paragraph
+                if matched is None and not loc.cell_path and occ_order is not None:
+                    for neighbor_order in (occ_order - 1, occ_order + 1):
+                        blk = block_by_order.get(neighbor_order)
+                        if (not blk or blk.id not in stem_bids or blk.id in used_docx_bids
+                                or blk.id in docx_image_block_ids or blk.id in docx_table_block_ids):
+                            continue
+                        caps = extract_standalone_captions(''.join(r.text for r in blk.runs))
+                        if len(caps) == 1:
+                            matched = (caps[0][0], blk.id)
+                            break
+
+                if matched is not None:
+                    label, bid = matched
+                    used_docx_bids.add(bid)
+                    updated_occurrences[occ_idx] = replace(occ, alt_hint=label)
+                    removals_by_q.setdefault(q_id, []).append((loc.source_key, label))
+
+    if not removals_by_q:
+        return result, {}
+    return replace(result, occurrences=updated_occurrences), removals_by_q
 
 
 def suggest_image_targets(document, parsed, result, *, pdf_path=None):

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
 import Select from '../../components/Select';
@@ -48,6 +48,12 @@ export default function UndoReview({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<UndoResult | null>(null);
+
+  useEffect(() => {
+    if (initialOperationId) {
+      setOperationId(initialOperationId);
+    }
+  }, [initialOperationId]);
 
   function itemKey(item: UndoFieldDiff): string {
     return `${item.question_id}:${item.field}`;
@@ -119,27 +125,20 @@ export default function UndoReview({
       <div className="section-head" style={{ margin: 0 }}>
         <div>
           <h2>Xem trước và hoàn tác ghép đáp án</h2>
-          <p className="muted" style={{ margin: 0 }}>
-            Chỉ hoàn tác được lần ghép đáp án; thao tác xóa bộ hoặc xóa câu không khôi phục tại đây.
-          </p>
         </div>
       </div>
 
-      <form className="row undo-lookup-row" onSubmit={handlePreview}>
-        <div className="field undo-lookup-field">
-          <label htmlFor="undo-operation-id">Mã thao tác ghép</label>
-          <input
-            id="undo-operation-id"
-            className="input mono"
-            value={operationId}
-            onChange={(e) => setOperationId(e.target.value)}
-            placeholder="Nhập mã thao tác ghép"
-          />
-        </div>
-        <button type="submit" className="btn btn-primary undo-lookup-submit" disabled={loading}>
-          {loading ? 'Đang tải...' : 'Xem trước hoàn tác'}
-        </button>
-      </form>
+      {operationId || preview ? (
+        <form className="row undo-lookup-row" onSubmit={handlePreview}>
+          <button type="submit" className="btn btn-primary undo-lookup-submit" disabled={loading}>
+            {loading ? 'Đang tải...' : 'Xem trước hoàn tác'}
+          </button>
+        </form>
+      ) : (
+        <p className="muted" style={{ margin: 0 }}>
+          Chưa có thao tác ghép đáp án nào gần đây.
+        </p>
+      )}
 
       {error && (
         <div role="alert" className="alert">

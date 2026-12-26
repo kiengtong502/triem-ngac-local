@@ -33,6 +33,68 @@ test('manual crop bounds and network retry preserve coordinates and request id',
   expect(screen.getByRole('img')).toHaveAttribute('src', '/api/v1/sources/doc/pages/1.png');
 });
 
+test('PdfRegionPicker updates selection box live during pointerMove and releases pointer capture', () => {
+  const { container } = render(
+    <PdfRegionPicker
+      importId="job"
+      documentId="doc"
+      pages={[{ page: 1, width: 400, height: 500 }]}
+      disabled={false}
+      onCreated={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByText('Chọn vùng hình trên PDF'));
+  const stage = container.querySelector('.pdf-region-page') as HTMLDivElement;
+  expect(stage).toBeTruthy();
+
+  vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    width: 400,
+    height: 500,
+    right: 400,
+    bottom: 500,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+  const setCapture = vi.fn();
+  const hasCapture = vi.fn(() => true);
+  const releaseCapture = vi.fn();
+  Object.defineProperty(stage, 'setPointerCapture', { value: setCapture, configurable: true });
+  Object.defineProperty(stage, 'hasPointerCapture', { value: hasCapture, configurable: true });
+  Object.defineProperty(stage, 'releasePointerCapture', { value: releaseCapture, configurable: true });
+
+  fireEvent.pointerDown(stage, { clientX: 40, clientY: 50, pointerId: 7 });
+  expect(setCapture).toHaveBeenCalledWith(7);
+  expect(container.querySelector('.pdf-region-selection')).toBeNull();
+
+  // Live preview while dragging before pointerUp
+  fireEvent.pointerMove(stage, { clientX: 200, clientY: 250, pointerId: 7 });
+  const selection = container.querySelector('.pdf-region-selection') as HTMLDivElement;
+  expect(selection).toBeTruthy();
+  expect(selection.style.left).toBe('10%');
+  expect(selection.style.top).toBe('10%');
+  expect(selection.style.width).toBe('40%');
+  expect(selection.style.height).toBe('40%');
+  expect(screen.getByLabelText('Trái (pt)')).toHaveValue(40);
+  expect(screen.getByLabelText('Trên (pt)')).toHaveValue(50);
+  expect(screen.getByLabelText('Phải (pt)')).toHaveValue(200);
+  expect(screen.getByLabelText('Dưới (pt)')).toHaveValue(250);
+
+  // Release clamps out-of-bounds pointer and releases capture
+  fireEvent.pointerUp(stage, { clientX: 480, clientY: 600, pointerId: 7 });
+  expect(screen.getByLabelText('Phải (pt)')).toHaveValue(400);
+  expect(screen.getByLabelText('Dưới (pt)')).toHaveValue(500);
+  expect(hasCapture).toHaveBeenCalledWith(7);
+  expect(releaseCapture).toHaveBeenCalledWith(7);
+
+  // Moving after pointerUp should not change bbox
+  fireEvent.pointerMove(stage, { clientX: 100, clientY: 100, pointerId: 7 });
+  expect(screen.getByLabelText('Phải (pt)')).toHaveValue(400);
+  expect(screen.getByLabelText('Dưới (pt)')).toHaveValue(500);
+});
+
 test('complex math discovery warning displays Vietnamese text without raw code/UUID and opens PdfRegionPicker at target page', async () => {
   const docId = '55555555-5555-5555-5555-555555555555';
   const importId = '66666666-6666-6666-6666-666666666666';
@@ -382,6 +444,64 @@ test('PdfRegionPicker preserves manual page and bbox when pages array reference 
   expect(screen.getByLabelText('Trên (pt)')).toHaveValue(24);
   expect(screen.getByLabelText('Phải (pt)')).toHaveValue(120);
   expect(screen.getByLabelText('Dưới (pt)')).toHaveValue(140);
+});
+
+test('PdfRegionPicker zoom controls scale page and keep pointer selection accurate', () => {
+  const { container } = render(
+    <PdfRegionPicker
+      importId="job"
+      documentId="doc"
+      pages={[{ page: 1, width: 400, height: 500 }]}
+      disabled={false}
+      onCreated={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByText('Chọn vùng hình trên PDF'));
+
+  const zoomOut = screen.getByRole('button', { name: 'Thu nhỏ trang PDF' });
+  const zoomIn = screen.getByRole('button', { name: 'Phóng to trang PDF' });
+  const reset = screen.getByRole('button', { name: 'Vừa khung' });
+  const stage = container.querySelector('.pdf-region-page') as HTMLDivElement;
+
+  expect(zoomOut).toBeDisabled();
+  expect(reset).toBeDisabled();
+  expect(screen.getByText('100%')).toBeInTheDocument();
+
+  // Zoom in to 150%
+  fireEvent.click(zoomIn);
+  fireEvent.click(zoomIn);
+  expect(screen.getByText('150%')).toBeInTheDocument();
+  expect(zoomOut).toBeEnabled();
+  expect(reset).toBeEnabled();
+  expect(stage.style.width).toBe('150%');
+  expect(stage.style.maxWidth).toBe('none');
+
+  // Pointer selection at 150% (600x750 rendered rect for 400x500pt page)
+  vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    width: 600,
+    height: 750,
+    right: 600,
+    bottom: 750,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+  fireEvent.pointerDown(stage, { clientX: 60, clientY: 75, pointerId: 1 });
+  fireEvent.pointerMove(stage, { clientX: 300, clientY: 375, pointerId: 1 });
+  fireEvent.pointerUp(stage, { clientX: 300, clientY: 375, pointerId: 1 });
+
+  expect(screen.getByLabelText('Trái (pt)')).toHaveValue(40);
+  expect(screen.getByLabelText('Trên (pt)')).toHaveValue(50);
+  expect(screen.getByLabelText('Phải (pt)')).toHaveValue(200);
+  expect(screen.getByLabelText('Dưới (pt)')).toHaveValue(250);
+
+  // Reset zoom back to 100%
+  fireEvent.click(reset);
+  expect(screen.getByText('100%')).toBeInTheDocument();
+  expect(zoomOut).toBeDisabled();
+  expect(reset).toBeDisabled();
 });
 
 test('ReviewWorkspace "Đã kiểm tra" button removes pdf_complex_math_suspected via PUT and hides warning banner', async () => {

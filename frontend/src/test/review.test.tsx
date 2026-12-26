@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { components } from '../api/types';
-import ReviewWorkspace from '../features/library/ReviewWorkspace';
+import ReviewWorkspace, { parseQuestionNumberQuery } from '../features/library/ReviewWorkspace';
 import CleanPreview from '../features/library/CleanPreview';
 import BankList from '../features/library/BankList';
 import { selectCustomOption } from './selectHelper';
@@ -153,23 +153,12 @@ test('source drawer enters and contains focus, inerts background, and restores f
   expect(trigger).toHaveFocus();
 });
 
-test('restructure validation and API errors stay inside the dialog and clear on reopening', async () => {
+test('merge/split button and menu item are removed from ReviewWorkspace', async () => {
   renderOperationWorkspace(true);
-  fireEvent.click(await screen.findByRole('button', { name: 'Gộp / tách câu hỏi' }));
-  let dialog = screen.getByRole('dialog', { name: 'Gộp / tách câu hỏi' });
-  const target = within(dialog).getByRole('checkbox');
-  fireEvent.click(target);
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận gộp / tách' }));
-  expect(within(dialog).getByRole('alert')).toHaveTextContent('Vui lòng chọn ít nhất một câu hỏi');
-  expect(within(dialog).getByRole('alert')).toHaveFocus();
-  fireEvent.click(target);
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận gộp / tách' }));
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Dữ liệu đã thay đổi');
-  await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveFocus());
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Gộp / tách câu hỏi' }));
-  dialog = screen.getByRole('dialog', { name: 'Gộp / tách câu hỏi' });
-  expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+  const moreBtn = await screen.findByRole('button', { name: /^Thêm$/ });
+  expect(screen.queryByRole('button', { name: 'Gộp / tách câu hỏi' })).not.toBeInTheDocument();
+  fireEvent.click(moreBtn);
+  expect(screen.queryByRole('menuitem', { name: 'Gộp / tách câu hỏi' })).not.toBeInTheDocument();
 });
 
 test('chapter creation and edit failures are actionable inside the chapter dialog', async () => {
@@ -667,5 +656,168 @@ describe('ReviewWorkspace & QuestionEditor', () => {
 
     const cardWithoutExp = screen.getByText('Câu hỏi chưa có lời giải').closest('article')!;
     expect(within(cardWithoutExp).queryByText('Lời giải:')).not.toBeInTheDocument();
+  });
+
+  test('parseQuestionNumberQuery parses Vietnamese number formats and rejects non-number queries', () => {
+    expect(parseQuestionNumberQuery('12')).toBe(12);
+    expect(parseQuestionNumberQuery('Câu 113')).toBe(113);
+    expect(parseQuestionNumberQuery('câu 7')).toBe(7);
+    expect(parseQuestionNumberQuery('#42')).toBe(42);
+    expect(parseQuestionNumberQuery('  99  ')).toBe(99);
+    expect(parseQuestionNumberQuery('0')).toBeNull();
+    expect(parseQuestionNumberQuery('-3')).toBeNull();
+    expect(parseQuestionNumberQuery('Câu 12a')).toBeNull();
+    expect(parseQuestionNumberQuery('giới hạn')).toBeNull();
+    expect(parseQuestionNumberQuery('')).toBeNull();
+  });
+
+  test('jumping by question number navigates to target page, keeps full page context, and highlights card', async () => {
+    const total = 120;
+    const allQuestions: QuestionDraft[] = Array.from({ length: total }, (_, idx) => {
+      const pos = idx + 1;
+      const stemText =
+        pos === 5
+          ? 'Tính cạnh AB = 12 cm trong tam giác vuông'
+          : `Nội dung câu hỏi số ${pos}`;
+      return {
+        ...makeQuestion(),
+        id: `q-${pos}`,
+        source_number: String(pos),
+        bank_position: pos,
+        stem: [{ text: stemText, bold: false, underline: false }],
+      };
+    });
+    const bank = { ...makeBank(), question_count: total };
+    const scrollSpy = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollSpy,
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+          return new Response(JSON.stringify(bank), { status: 200 });
+        }
+        if (url.pathname.endsWith(`/api/v1/banks/${BANK_ID}/questions`)) {
+          const offsetParam = Number(url.searchParams.get('offset') ?? '0');
+          const limitParam = Number(url.searchParams.get('limit') ?? '50');
+          return new Response(
+            JSON.stringify({
+              items: allQuestions.slice(offsetParam, offsetParam + limitParam),
+              total,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}`]}>
+        <Routes>
+          <Route path="/banks/:bankId" element={<ReviewWorkspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('Nội dung câu hỏi số 1');
+    const searchInput = screen.getByLabelText('Tìm câu hỏi trong bộ');
+    expect(searchInput).toHaveAttribute('placeholder', 'Tìm nội dung hoặc số câu…');
+
+    // Gõ "12" hiện cả mục nhảy tới Câu 12 lẫn câu chứa số "12" trong nội dung (Câu 5)
+    fireEvent.change(searchInput, { target: { value: '12' } });
+    const listbox = await screen.findByRole('listbox', { name: 'Gợi ý câu hỏi' });
+    expect(within(listbox).getByText('Đi tới Câu 12 · Trang 1')).toBeInTheDocument();
+    expect(await within(listbox).findByText('Câu 5 · Trang 1')).toBeInTheDocument();
+
+    // Gõ "Câu 113" + Enter nhảy sang Trang 3 (offset = 100), giữ trọn 20 câu và highlight Câu 113
+    fireEvent.change(searchInput, { target: { value: 'Câu 113' } });
+    expect(within(listbox).getByText('Đi tới Câu 113 · Trang 3')).toBeInTheDocument();
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    const targetCardText = await screen.findByText('Nội dung câu hỏi số 113');
+    const targetCard = targetCardText.closest('article')!;
+    expect(searchInput).toHaveValue('');
+    expect(screen.getByText('Nội dung câu hỏi số 101')).toBeInTheDocument();
+    expect(screen.getByText('Nội dung câu hỏi số 120')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(targetCard).toHaveClass('q-doc-card-highlight');
+    });
+    expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+  });
+
+  test('searching keyword on later page lazy-fetches all pages and jumps cleanly without isolating', async () => {
+    const total = 120;
+    const allQuestions: QuestionDraft[] = Array.from({ length: total }, (_, idx) => {
+      const pos = idx + 1;
+      const stemText =
+        pos === 75
+          ? 'Tính đạo hàm riêng của hàm nhiều biến tại gốc tọa độ'
+          : `Câu luyện tập số ${pos}`;
+      return {
+        ...makeQuestion(),
+        id: `q-${pos}`,
+        source_number: String(pos),
+        bank_position: pos,
+        stem: [{ text: stemText, bold: false, underline: false }],
+      };
+    });
+    const bank = { ...makeBank(), question_count: total };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+        return new Response(JSON.stringify(bank), { status: 200 });
+      }
+      if (url.pathname.endsWith(`/api/v1/banks/${BANK_ID}/questions`)) {
+        const offsetParam = Number(url.searchParams.get('offset') ?? '0');
+        const limitParam = Number(url.searchParams.get('limit') ?? '50');
+        return new Response(
+          JSON.stringify({
+            items: allQuestions.slice(offsetParam, offsetParam + limitParam),
+            total,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}`]}>
+        <Routes>
+          <Route path="/banks/:bankId" element={<ReviewWorkspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('Câu luyện tập số 1');
+    const searchInput = screen.getByLabelText('Tìm câu hỏi trong bộ');
+    fireEvent.change(searchInput, { target: { value: 'đạo hàm riêng' } });
+
+    const option = await screen.findByRole('option', { name: /Câu 75 · Trang 2/ });
+    expect(option).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([u]) => String(u).includes('offset=0&limit=100')),
+    ).toBe(true);
+    expect(
+      fetchMock.mock.calls.some(([u]) => String(u).includes('offset=100&limit=100')),
+    ).toBe(true);
+
+    fireEvent.click(option);
+
+    const card75 = (
+      await screen.findByText('Tính đạo hàm riêng của hàm nhiều biến tại gốc tọa độ')
+    ).closest('article')!;
+    expect(searchInput).toHaveValue('');
+    expect(screen.getByText('Câu luyện tập số 51')).toBeInTheDocument();
+    expect(screen.getByText('Câu luyện tập số 100')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(card75).toHaveClass('q-doc-card-highlight');
+    });
   });
 });

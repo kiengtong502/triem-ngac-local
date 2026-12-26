@@ -57,7 +57,7 @@ function prefersReducedMotion(): boolean {
   );
 }
 
-function buildPageSlots(current: number, total: number): Array<number | '…'> {
+export function buildPageSlots(current: number, total: number): Array<number | '…'> {
   if (total <= 7) {
     return Array.from({ length: total }, (_, idx) => idx + 1);
   }
@@ -568,7 +568,6 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
       <div className="page-head">
         <div>
           <h1>Kho câu hỏi</h1>
-          <p className="muted">Quản lý các bộ câu hỏi để rà nội dung và tạo đề thi.</p>
         </div>
         <div className="actions">
           <Link to="/import" className="btn btn-primary">

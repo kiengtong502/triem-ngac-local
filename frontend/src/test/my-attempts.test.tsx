@@ -34,6 +34,27 @@ it('links actual attempt ids even without a valid share token and hides private 
   expect(screen.getByText('Hết giờ')).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledWith('/api/v1/my/attempts', expect.objectContaining({ credentials: 'include' }));
 });
+it('groups attempts by exam_id and displays attempt count and highest visible score', async () => {
+  const base: components['schemas']['MyAttemptSummary'] = {
+    id: 'a1', exam_id: 'exam-a', exam_title: 'Đề Giải tích 1', share_token: null,
+    mode: 'practice', state: 'submitted', started_at: '2026-12-10T01:00:00Z',
+    submitted_at: '2026-12-10T01:20:00Z', show_score: true, score: 5.71, total_questions: 14,
+  };
+  const rows: components['schemas']['MyAttemptSummary'][] = [
+    base,
+    { ...base, id: 'a2', started_at: '2026-12-09T01:00:00Z', submitted_at: '2026-12-09T01:15:00Z', score: 4.5 },
+    { ...base, id: 'a3', started_at: '2026-12-08T01:00:00Z', submitted_at: '2026-12-08T01:10:00Z', show_score: false, score: 9.5 },
+    { ...base, id: 'b1', exam_id: 'exam-b', exam_title: 'Đề Đại số tuyến tính', state: 'in_progress', submitted_at: null, show_score: false, score: null },
+  ];
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(rows))));
+  show();
+  const headings = await screen.findAllByRole('heading', { level: 2 });
+  expect(headings.map((h) => h.textContent)).toEqual(['Đề Giải tích 1', 'Đề Đại số tuyến tính']);
+  expect(screen.getByText('3 lượt')).toBeInTheDocument();
+  expect(screen.getByText('Cao nhất: 5.71')).toBeInTheDocument();
+  expect(screen.queryByText(/9\.5/)).not.toBeInTheDocument();
+  expect(screen.getByText('1 lượt')).toBeInTheDocument();
+});
 it('shows a meaningful API error', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'unavailable', message: 'Không thể tải lịch sử.' }), { status: 503 })));
   show();

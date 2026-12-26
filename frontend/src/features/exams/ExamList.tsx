@@ -175,7 +175,6 @@ export default function ExamList() {
         <>
           <div className="list-caption">
             <span className="tabular">Đề hiện có ({exams.length})</span>
-            <span>Mở một đề để kiểm tra, công bố và chia sẻ</span>
           </div>
           <div className="exam-list">
             {exams.map((exam) => (
@@ -198,11 +197,11 @@ export default function ExamList() {
                   {drawLabel(exam.draw_mode)} · {exam.attempt_count} lượt
                 </p>
 
-                <div className="actions">
+                <div className="exam-card-actions">
                   {exam.status === 'published' && (
                     <button
                       type="button"
-                      className="btn btn-sm btn-primary"
+                      className="btn btn-sm btn-primary exam-card-primary-btn"
                       disabled={busyExamId === exam.id}
                       onClick={() => void handleStartAttempt(exam.id)}
                     >
@@ -210,37 +209,39 @@ export default function ExamList() {
                       Bắt đầu / Tiếp tục làm bài
                     </button>
                   )}
-                  <Link
-                    to={`/exams/${exam.id}`}
-                    className={`btn btn-sm${exam.status !== 'published' ? ' btn-primary' : ''}`}
-                  >
-                    Quản lý đề
-                  </Link>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() =>
-                      openExamModal({ mode: 'edit', examId: exam.id, title: exam.title })
-                    }
-                  >
-                    Chỉnh sửa
-                  </button>
-                  <Link to={`/exams/${exam.id}/analytics`} className="btn btn-sm">
-                    Thống kê
-                  </Link>
-                  <button
-                    type="button"
-                    className="delete-bank"
-                    aria-label={`Xóa đề ${exam.title}`}
-                    title={`Xóa đề ${exam.title}`}
-                    disabled={busyExamId === exam.id}
-                    onClick={() => {
-                      setDeleteError(null);
-                      setDeletingExam(exam);
-                    }}
-                  >
-                    <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
-                  </button>
+                  <div className="exam-card-secondary-row">
+                    <Link
+                      to={`/exams/${exam.id}`}
+                      className={`btn btn-sm${exam.status !== 'published' ? ' btn-primary' : ''}`}
+                    >
+                      Quản lý đề
+                    </Link>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        openExamModal({ mode: 'edit', examId: exam.id, title: exam.title })
+                      }
+                    >
+                      Chỉnh sửa
+                    </button>
+                    <Link to={`/exams/${exam.id}/analytics`} className="btn btn-sm">
+                      Thống kê
+                    </Link>
+                    <button
+                      type="button"
+                      className="delete-bank exam-card-delete-btn"
+                      aria-label={`Xóa đề ${exam.title}`}
+                      title={`Xóa đề ${exam.title}`}
+                      disabled={busyExamId === exam.id}
+                      onClick={() => {
+                        setDeleteError(null);
+                        setDeletingExam(exam);
+                      }}
+                    >
+                      <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
               </article>
             ))}

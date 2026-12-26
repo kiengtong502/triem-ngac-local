@@ -338,19 +338,37 @@ function QuestionEditorSession({
       ...(draft.stem_images ?? []),
       ...draft.choices.flatMap((c) => c.images ?? []),
     ];
-    if (refs.some((ref) => !ref.alt.trim() || ref.alt.trim().length > 500)) {
+    if (refs.some((ref) => ref.alt.trim().length > 500)) {
       setImageValidationAttempt((attempt) => attempt + 1);
       setSaveStateSynced('error');
-      setErrorMessage('Mỗi ảnh cần mô tả từ 1 đến 500 ký tự.');
+      setErrorMessage('Mô tả mỗi ảnh không được vượt quá 500 ký tự.');
       return;
     }
     if (imagePending) return;
     setSaveStateSynced('saving');
     setErrorMessage(null);
+    const normalizedQuestion: QuestionDraft = {
+      ...draft,
+      stem_images: draft.stem_images?.map((ref) =>
+        ref.alt.trim() ? ref : { ...ref, alt: 'Hình minh họa' },
+      ),
+      choices: draft.choices.map((choice, idx) =>
+        choice.images?.length
+          ? {
+              ...choice,
+              images: choice.images.map((ref) => {
+                if (ref.alt.trim()) return ref;
+                const choiceLabel = idx < 26 ? String.fromCharCode(65 + idx) : String(idx + 1);
+                return { ...ref, alt: `Hình lựa chọn ${choiceLabel}` };
+              }),
+            }
+          : choice,
+      ),
+    };
     try {
       const payload: UpdateQuestion = {
         revision: draft.revision,
-        question: draft,
+        question: normalizedQuestion,
       };
       const updated = await api<QuestionDraft>(`/api/v1/questions/${draft.id}`, {
         method: 'PUT',

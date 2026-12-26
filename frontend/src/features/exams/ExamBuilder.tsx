@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
-import AccordionSection from '../../components/AccordionSection';
 import Select from '../../components/Select';
 import { useOptionalAuth } from '../auth/AuthContext';
 import AttemptHistory from '../attempts/AttemptHistory';
@@ -27,7 +26,6 @@ type UpdateExamRequest = components['schemas']['UpdateExamRequest'];
 
 type AllocationMode = 'count' | 'percentage';
 type ExamTab = 'config' | 'history';
-type ExamPreset = 'practice' | 'exam';
 
 const DEFAULT_SETTINGS: ExamSettings = {
   access_mode: 'login_required',
@@ -95,55 +93,6 @@ const DEFAULT_CREATE_SNAPSHOT = serializeExamFormState({
   maxAttemptsInput: '',
   durationMinutesInput: '',
 });
-
-function matchesPracticePreset(
-  drawMode: CreateExamRequest['draw_mode'],
-  settings: ExamSettings,
-  scopeKind: CreateExamRequest['scope_kind'],
-): boolean {
-  return (
-    scopeKind === 'whole_bank' &&
-    drawMode === 'non_repeating' &&
-    settings.mode === 'practice' &&
-    settings.access_mode === 'login_required' &&
-    settings.duration_minutes == null &&
-    settings.max_attempts == null &&
-    !settings.shuffle_questions &&
-    !settings.shuffle_choices &&
-    settings.show_score &&
-    settings.show_correct_answers &&
-    settings.show_explanation &&
-    Boolean(settings.repeat_wrong_in_round)
-  );
-}
-
-function matchesTimedPreset(
-  drawMode: CreateExamRequest['draw_mode'],
-  settings: ExamSettings,
-  scopeKind: CreateExamRequest['scope_kind'],
-): boolean {
-  return (
-    scopeKind === 'whole_bank' &&
-    drawMode === 'per_attempt' &&
-    settings.mode === 'exam' &&
-    settings.access_mode === 'login_required' &&
-    settings.duration_minutes === 30 &&
-    settings.max_attempts == null &&
-    settings.shuffle_questions &&
-    settings.shuffle_choices &&
-    settings.show_score &&
-    !settings.show_correct_answers &&
-    !settings.show_explanation &&
-    !settings.repeat_wrong_in_round
-  );
-}
-
-function hasCustomConfig(exam: ExamDetail): boolean {
-  return (
-    !matchesPracticePreset(exam.draw_mode, exam.settings, exam.scope_kind) &&
-    !matchesTimedPreset(exam.draw_mode, exam.settings, exam.scope_kind)
-  );
-}
 
 function resolvePercentagePreview(
   totalQuestions: number,
@@ -254,7 +203,6 @@ export default function ExamBuilder({
   const [repeatWrongInRound, setRepeatWrongInRound] = useState(true);
   const [maxAttemptsInput, setMaxAttemptsInput] = useState('');
   const [durationMinutesInput, setDurationMinutesInput] = useState('');
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState(DEFAULT_CREATE_SNAPSHOT);
 
   const currentSnapshot = useMemo(
@@ -378,14 +326,6 @@ export default function ExamBuilder({
     if (loadedExam.latest_validation) {
       setValidationReport(loadedExam.latest_validation);
     }
-    const hasValidationProblems = Boolean(
-      loadedExam.latest_validation &&
-        (loadedExam.latest_validation.blocking_issues.length > 0 ||
-          loadedExam.latest_validation.warnings.length > 0),
-    );
-    if (hasCustomConfig(loadedExam) || hasValidationProblems) {
-      setAdvancedOpen(true);
-    }
   }, []);
 
   useEffect(() => {
@@ -470,72 +410,15 @@ export default function ExamBuilder({
     }, 0);
   }, [chapters, allocationValues]);
 
-  const activePreset = useMemo<ExamPreset | null>(() => {
-    const parsedMax = maxAttemptsInput.trim() ? Number(maxAttemptsInput.trim()) : null;
-    const parsedDuration = durationMinutesInput.trim() ? Number(durationMinutesInput.trim()) : null;
-    const snapshot: ExamSettings = {
-      ...settings,
-      repeat_wrong_in_round: drawMode === 'non_repeating' ? repeatWrongInRound : false,
-      max_attempts: parsedMax,
-      duration_minutes: parsedDuration,
-    };
-    if (matchesPracticePreset(drawMode, snapshot, scopeKind)) return 'practice';
-    if (matchesTimedPreset(drawMode, snapshot, scopeKind)) return 'exam';
-    return null;
-  }, [drawMode, durationMinutesInput, maxAttemptsInput, repeatWrongInRound, scopeKind, settings]);
-
-  function applyPreset(preset: ExamPreset) {
-    setError(null);
-    if (preset === 'practice') {
-      setScopeKind('whole_bank');
-      setDrawMode('non_repeating');
-      setDurationMinutesInput('');
-      setMaxAttemptsInput('');
-      setRepeatWrongInRound(true);
-      setSettings((prev) => ({
-        ...prev,
-        mode: 'practice',
-        duration_minutes: null,
-        max_attempts: null,
-        shuffle_questions: false,
-        shuffle_choices: false,
-        show_score: true,
-        show_correct_answers: true,
-        show_explanation: true,
-        repeat_wrong_in_round: true,
-      }));
-      return;
-    }
-    setScopeKind('whole_bank');
-    setDrawMode('per_attempt');
-    setDurationMinutesInput('30');
-    setMaxAttemptsInput('');
-    setRepeatWrongInRound(false);
-    setSettings((prev) => ({
-      ...prev,
-      mode: 'exam',
-      duration_minutes: 30,
-      max_attempts: null,
-      shuffle_questions: true,
-      shuffle_choices: true,
-      show_score: true,
-      show_correct_answers: false,
-      show_explanation: false,
-      repeat_wrong_in_round: false,
-    }));
-  }
-
   function buildPayload(): CreateExamRequest | null {
     const parsedMax = maxAttemptsInput.trim() ? Number(maxAttemptsInput.trim()) : null;
     if (parsedMax !== null && (!Number.isInteger(parsedMax) || parsedMax < 1)) {
       setError('Giới hạn số lượt phải là số nguyên dương hoặc để trống.');
-      setAdvancedOpen(true);
       return null;
     }
     const parsedDuration = durationMinutesInput.trim() ? Number(durationMinutesInput.trim()) : null;
     if (parsedDuration !== null && (!Number.isInteger(parsedDuration) || parsedDuration < 1)) {
       setError('Thời lượng (phút) phải là số nguyên dương hoặc để trống.');
-      setAdvancedOpen(true);
       return null;
     }
 
@@ -547,13 +430,11 @@ export default function ExamBuilder({
       resolvedChapter = scopeChapterId || chapters[0]?.id || null;
       if (!resolvedChapter) {
         setError('Vui lòng chọn chương cho đề theo chương.');
-        setAdvancedOpen(true);
         return null;
       }
     } else if (scopeKind === 'mixed') {
       if (!Number.isInteger(parsedTotal) || parsedTotal < 1) {
         setError('Tổng số câu cho đề trộn phải là số nguyên dương.');
-        setAdvancedOpen(true);
         return null;
       }
       resolvedTotal = parsedTotal;
@@ -619,7 +500,6 @@ export default function ExamBuilder({
       }
     } catch (err: unknown) {
       setError(err instanceof ApiError ? err.message : 'Không thể lưu đề.');
-      setAdvancedOpen(true);
     } finally {
       setSaving(false);
     }
@@ -650,9 +530,6 @@ export default function ExamBuilder({
         body: JSON.stringify({ revision: updated.revision }),
       });
       setValidationReport(report);
-      if (report.blocking_issues.length > 0 || report.warnings.length > 0) {
-        setAdvancedOpen(true);
-      }
     } catch (err: unknown) {
       setError(err instanceof ApiError ? err.message : 'Không thể kiểm tra đề.');
     } finally {
@@ -681,7 +558,6 @@ export default function ExamBuilder({
         const extracted = extractValidationDetails(err.details);
         if (extracted) {
           setValidationReport(extracted);
-          setAdvancedOpen(true);
         }
       } else {
         setError('Không thể công bố đề.');
@@ -739,358 +615,313 @@ export default function ExamBuilder({
   const SectionHeading = inDrawer ? 'h3' : 'h2';
 
   const formContent = (
-    <form id="exam-config-form" className="stack" onSubmit={handleSubmit}>
-      <div className="field">
-        <label htmlFor="exam-title">Tiêu đề đề</label>
-        <input
-          id="exam-title"
-          className="input"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Để trống nếu muốn tự đặt theo phạm vi"
-        />
-      </div>
-
-      <div className="stack-sm">
-        <SectionHeading className="heading-sm">Chọn nhanh chế độ</SectionHeading>
-        <div className="preset-grid" role="group" aria-label="Chế độ chọn nhanh">
-          <button
-            type="button"
-            className="preset-card"
-            aria-pressed={activePreset === 'practice'}
-            onClick={() => applyPreset('practice')}
-          >
-            <span className="preset-title">Tự ôn tập</span>
-            <span className="preset-desc">
-              Không giới hạn giờ · Bốc không lặp · Hiện đáp án và giải thích
-            </span>
-          </button>
-          <button
-            type="button"
-            className="preset-card"
-            aria-pressed={activePreset === 'exam'}
-            onClick={() => applyPreset('exam')}
-          >
-            <span className="preset-title">Thi thử tính giờ</span>
-            <span className="preset-desc">
-              30 phút · Đảo câu/lựa chọn · Hiện điểm sau nộp
-            </span>
-          </button>
+    <form id="exam-config-form" className="stack exam-config-form" onSubmit={handleSubmit}>
+      <section className="exam-config-section">
+        <SectionHeading className="heading-sm">Thông tin &amp; Nguồn câu</SectionHeading>
+        <div className="field">
+          <label htmlFor="exam-title">Tiêu đề đề</label>
+          <input
+            id="exam-title"
+            className="input"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Để trống nếu muốn tự đặt theo phạm vi"
+          />
         </div>
-      </div>
 
-      <AccordionSection
-        title="Tùy chỉnh nâng cao"
-        open={advancedOpen}
-        onToggle={setAdvancedOpen}
-      >
-
-        <div className="stack">
-          <div className="exam-form-grid">
-            <div className="field">
-              <label htmlFor="exam-scope-kind">Phạm vi đề</label>
-              <Select
-                id="exam-scope-kind"
-                className="select"
-                value={scopeKind}
-                onChange={(value) => setScopeKind(value as CreateExamRequest['scope_kind'])}
-                options={[
-                  { value: 'whole_bank', label: 'Cả bộ câu hỏi' },
-                  { value: 'chapter', label: 'Theo chương' },
-                  { value: 'mixed', label: 'Đề trộn' },
-                ]}
-              />
-            </div>
-
-            {scopeKind === 'chapter' && (
-              <div className="field">
-                <label htmlFor="exam-scope-chapter">Chọn chương</label>
-                <Select
-                  id="exam-scope-chapter"
-                  className="select"
-                  value={scopeChapterId}
-                  onChange={(value) => setScopeChapterId(value)}
-                  options={chapters.map((ch) => ({
-                    value: ch.id,
-                    label: `${ch.order}. ${ch.title}`,
-                  }))}
-                />
-              </div>
-            )}
-
-            <div className="field">
-              <label htmlFor="exam-draw-mode">Cách bốc câu</label>
-              <Select
-                id="exam-draw-mode"
-                className="select"
-                value={drawMode}
-                onChange={(value) => setDrawMode(value as CreateExamRequest['draw_mode'])}
-                options={[
-                  { value: 'fixed', label: 'Cố định 1 bộ' },
-                  { value: 'per_attempt', label: 'Bốc mới mỗi lượt' },
-                  { value: 'non_repeating', label: 'Không lặp câu giữa các lượt' },
-                ]}
-              />
-              {drawMode === 'non_repeating' && (
-                <p className="field-hint">
-                  Mỗi lượt chỉ bốc các câu chưa gặp trong vòng ôn hiện tại; lượt cuối có thể ít câu hơn. Tiến độ tính riêng theo từng phiên bản công bố.
-                </p>
-              )}
-            </div>
+        <div className="exam-form-grid">
+          <div className="field">
+            <label htmlFor="exam-scope-kind">Phạm vi đề</label>
+            <Select
+              id="exam-scope-kind"
+              className="select"
+              value={scopeKind}
+              onChange={(value) => setScopeKind(value as CreateExamRequest['scope_kind'])}
+              options={[
+                { value: 'whole_bank', label: 'Cả bộ câu hỏi' },
+                { value: 'chapter', label: 'Theo chương' },
+                { value: 'mixed', label: 'Đề trộn' },
+              ]}
+            />
           </div>
 
-          {drawMode === 'non_repeating' && (
-            <div className="stack-sm">
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={repeatWrongInRound}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setRepeatWrongInRound(checked);
-                    setSettings((prev) => ({ ...prev, repeat_wrong_in_round: checked }));
-                  }}
-                />
-                <span>
-                  Giữ lại câu sai/bỏ trống trong vòng ôn (chỉ đánh dấu đã học khi làm đúng)
-                </span>
-              </label>
-              <p className="field-hint" style={{ margin: 0 }}>
-                Câu làm sai hoặc bỏ trống sẽ quay lại ở các lượt sau cho tới khi bạn trả lời đúng.
-              </p>
-            </div>
-          )}
-
-          {scopeKind === 'mixed' && (
-            <div className="surface stack-sm">
-              <SectionHeading className="heading-sm">Phân bổ đề trộn</SectionHeading>
-              {drawMode === 'non_repeating' && (
-                <p className="field-hint">
-                  Khi chương hết câu mới, đề lấy bù từ chương có phân bổ lớn hơn 0. Phân bổ có thể
-                  thay đổi ở các lượt sau.
-                </p>
-              )}
-              <div className="exam-form-grid">
-                <div className="field">
-                  <label htmlFor="exam-total-questions">Tổng số câu</label>
-                  <input
-                    id="exam-total-questions"
-                    className="input tabular"
-                    type="number"
-                    min={1}
-                    value={totalQuestions}
-                    onChange={(e) => setTotalQuestions(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="exam-allocation-mode">Cách phân bổ</label>
-                  <Select
-                    id="exam-allocation-mode"
-                    className="select"
-                    value={allocationMode}
-                    onChange={(value) => setAllocationMode(value as AllocationMode)}
-                    options={[
-                      { value: 'count', label: 'Số câu' },
-                      { value: 'percentage', label: 'Tỷ lệ %' },
-                    ]}
-                  />
-                </div>
-              </div>
-
-              {chapters.length === 0 ? (
-                <p className="muted">Bộ câu hỏi chưa có chương nào.</p>
-              ) : (
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Chương</th>
-                        <th>{allocationMode === 'percentage' ? 'Tỷ lệ (%)' : 'Số câu'}</th>
-                        <th>Số câu thực tế sau làm tròn</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {chapters.map((ch) => (
-                        <tr key={ch.id}>
-                          <td>
-                            {ch.order}. {ch.title}
-                          </td>
-                          <td>
-                            <input
-                              aria-label={
-                                allocationMode === 'percentage'
-                                  ? `Tỷ lệ ${ch.title}`
-                                  : `Số câu ${ch.title}`
-                              }
-                              className="input tabular"
-                              type="number"
-                              min={0}
-                              step={allocationMode === 'percentage' ? '0.01' : '1'}
-                              value={allocationValues[ch.id] ?? '0'}
-                              onChange={(e) =>
-                                setAllocationValues((prev) => ({
-                                  ...prev,
-                                  [ch.id]: e.target.value,
-                                }))
-                              }
-                            />
-                          </td>
-                          <td className="tabular" data-testid={`resolved-count-${ch.id}`}>
-                            {resolvedCounts ? `${resolvedCounts[ch.id] ?? 0} câu` : '—'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              <p className="field-hint tabular">
-                {allocationMode === 'percentage'
-                  ? `Tổng tỷ lệ hiện tại: ${Math.round(allocationSum * 100) / 100}% (cần bằng 100%)`
-                  : `Tổng số câu đã phân bổ: ${allocationSum} / ${Number.isFinite(parsedTotal) ? parsedTotal : 0}`}
-              </p>
-            </div>
-          )}
-
-          <div className={isLocalMode ? 'exam-form-grid exam-form-grid-3' : 'exam-form-grid'}>
+          {scopeKind === 'chapter' && (
             <div className="field">
-              <label htmlFor="exam-mode">Chế độ làm bài</label>
+              <label htmlFor="exam-scope-chapter">Chọn chương</label>
               <Select
-                id="exam-mode"
+                id="exam-scope-chapter"
                 className="select"
-                value={settings.mode}
-                onChange={(value) =>
-                  setSettings((prev) => ({
-                    ...prev,
-                    mode: value as ExamSettings['mode'],
-                  }))
-                }
-                options={[
-                  { value: 'practice', label: 'Luyện tập (kiểm tra từng câu)' },
-                  { value: 'exam', label: 'Kiểm tra (chấm sau khi nộp)' },
-                ]}
+                value={scopeChapterId}
+                onChange={(value) => setScopeChapterId(value)}
+                options={chapters.map((ch) => ({
+                  value: ch.id,
+                  label: `${ch.order}. ${ch.title}`,
+                }))}
               />
             </div>
+          )}
 
-            {!isLocalMode && (
+          <div className="field">
+            <label htmlFor="exam-draw-mode">Cách bốc câu</label>
+            <Select
+              id="exam-draw-mode"
+              className="select"
+              value={drawMode}
+              onChange={(value) => setDrawMode(value as CreateExamRequest['draw_mode'])}
+              options={[
+                { value: 'fixed', label: 'Cố định 1 bộ' },
+                { value: 'per_attempt', label: 'Bốc mới mỗi lượt' },
+                { value: 'non_repeating', label: 'Không lặp câu giữa các lượt' },
+              ]}
+            />
+          </div>
+        </div>
+
+        {drawMode === 'non_repeating' && (
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={repeatWrongInRound}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setRepeatWrongInRound(checked);
+                setSettings((prev) => ({ ...prev, repeat_wrong_in_round: checked }));
+              }}
+            />
+            <span>
+              Giữ lại câu sai/bỏ trống trong vòng ôn (chỉ đánh dấu đã học khi làm đúng)
+            </span>
+          </label>
+        )}
+
+        {scopeKind === 'mixed' && (
+          <div className="surface stack-sm">
+            <SectionHeading className="heading-sm">Phân bổ đề trộn</SectionHeading>
+            <div className="exam-form-grid">
               <div className="field">
-                <label htmlFor="exam-access-mode">Quyền truy cập</label>
+                <label htmlFor="exam-total-questions">Tổng số câu</label>
+                <input
+                  id="exam-total-questions"
+                  className="input tabular"
+                  type="number"
+                  min={1}
+                  value={totalQuestions}
+                  onChange={(e) => setTotalQuestions(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="exam-allocation-mode">Cách phân bổ</label>
                 <Select
-                  id="exam-access-mode"
+                  id="exam-allocation-mode"
                   className="select"
-                  value={settings.access_mode}
-                  onChange={(value) =>
-                    setSettings((previous) => ({
-                      ...previous,
-                      access_mode: value as ExamSettings['access_mode'],
-                    }))
-                  }
+                  value={allocationMode}
+                  onChange={(value) => setAllocationMode(value as AllocationMode)}
                   options={[
-                    { value: 'login_required', label: 'Yêu cầu đăng nhập' },
-                    { value: 'name_required', label: 'Yêu cầu nhập tên' },
-                    { value: 'anonymous', label: 'Ẩn danh' },
+                    { value: 'count', label: 'Số câu' },
+                    { value: 'percentage', label: 'Tỷ lệ %' },
                   ]}
                 />
               </div>
-            )}
-
-            <div className="field">
-              <label htmlFor="exam-max-attempts">Giới hạn số lượt</label>
-              <input
-                id="exam-max-attempts"
-                className="input tabular"
-                type="number"
-                min={1}
-                value={maxAttemptsInput}
-                onChange={(e) => setMaxAttemptsInput(e.target.value)}
-                placeholder="Không giới hạn"
-              />
             </div>
 
-            <div className="field">
-              <label htmlFor="exam-duration-minutes">Thời lượng (phút)</label>
-              <input
-                id="exam-duration-minutes"
-                className="input tabular"
-                type="number"
-                min={1}
-                value={durationMinutesInput}
-                onChange={(e) => setDurationMinutesInput(e.target.value)}
-                placeholder="Không giới hạn"
-              />
-            </div>
-          </div>
-
-          <div className="stack-sm">
-            <SectionHeading className="heading-sm">Đảo thứ tự &amp; Hiển thị kết quả</SectionHeading>
-            <div className="checkbox-grid">
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={settings.shuffle_questions}
-                  onChange={(e) =>
-                    setSettings((prev) => ({ ...prev, shuffle_questions: e.target.checked }))
-                  }
-                />
-                <span>Đảo thứ tự câu hỏi</span>
-              </label>
-
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={settings.shuffle_choices}
-                  onChange={(e) =>
-                    setSettings((prev) => ({ ...prev, shuffle_choices: e.target.checked }))
-                  }
-                />
-                <span>Đảo thứ tự lựa chọn</span>
-              </label>
-
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={settings.show_score}
-                  onChange={(e) =>
-                    setSettings((prev) => ({ ...prev, show_score: e.target.checked }))
-                  }
-                />
-                <span>Hiện điểm sau nộp</span>
-              </label>
-
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={settings.show_correct_answers}
-                  onChange={(e) =>
-                    setSettings((prev) => ({ ...prev, show_correct_answers: e.target.checked }))
-                  }
-                />
-                <span>Hiện đáp án đúng</span>
-              </label>
-
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={settings.show_explanation}
-                  onChange={(e) =>
-                    setSettings((prev) => ({ ...prev, show_explanation: e.target.checked }))
-                  }
-                />
-                <span>Hiện giải thích</span>
-              </label>
-            </div>
-
-            {settings.show_explanation && !settings.show_correct_answers && (
-              <div className="notice warn" role="note">
-                <span>
-                  Đang bật Hiện giải thích nhưng tắt Hiện đáp án đúng; lời giải có thể tiết lộ đáp án cho người làm.
-                </span>
+            {chapters.length === 0 ? (
+              <p className="muted">Bộ câu hỏi chưa có chương nào.</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Chương</th>
+                      <th>{allocationMode === 'percentage' ? 'Tỷ lệ (%)' : 'Số câu'}</th>
+                      <th>Số câu thực tế sau làm tròn</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {chapters.map((ch) => (
+                      <tr key={ch.id}>
+                        <td>
+                          {ch.order}. {ch.title}
+                        </td>
+                        <td>
+                          <input
+                            aria-label={
+                              allocationMode === 'percentage'
+                                ? `Tỷ lệ ${ch.title}`
+                                : `Số câu ${ch.title}`
+                            }
+                            className="input tabular"
+                            type="number"
+                            min={0}
+                            step={allocationMode === 'percentage' ? '0.01' : '1'}
+                            value={allocationValues[ch.id] ?? '0'}
+                            onChange={(e) =>
+                              setAllocationValues((prev) => ({
+                                ...prev,
+                                [ch.id]: e.target.value,
+                              }))
+                            }
+                          />
+                        </td>
+                        <td className="tabular" data-testid={`resolved-count-${ch.id}`}>
+                          {resolvedCounts ? `${resolvedCounts[ch.id] ?? 0} câu` : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
+
+            <p className="field-hint tabular">
+              {allocationMode === 'percentage'
+                ? `Tổng tỷ lệ hiện tại: ${Math.round(allocationSum * 100) / 100}% (cần bằng 100%)`
+                : `Tổng số câu đã phân bổ: ${allocationSum} / ${Number.isFinite(parsedTotal) ? parsedTotal : 0}`}
+            </p>
+          </div>
+        )}
+      </section>
+
+      <section className="exam-config-section">
+        <SectionHeading className="heading-sm">Chế độ &amp; Thời gian</SectionHeading>
+        <div className={isLocalMode ? 'exam-form-grid exam-form-grid-3' : 'exam-form-grid'}>
+          <div className="field">
+            <label htmlFor="exam-mode">Chế độ làm bài</label>
+            <Select
+              id="exam-mode"
+              className="select"
+              value={settings.mode}
+              onChange={(value) =>
+                setSettings((prev) => ({
+                  ...prev,
+                  mode: value as ExamSettings['mode'],
+                }))
+              }
+              options={[
+                { value: 'practice', label: 'Luyện tập (kiểm tra từng câu)' },
+                { value: 'exam', label: 'Kiểm tra (chấm sau khi nộp)' },
+              ]}
+            />
+          </div>
+
+          {!isLocalMode && (
+            <div className="field">
+              <label htmlFor="exam-access-mode">Quyền truy cập</label>
+              <Select
+                id="exam-access-mode"
+                className="select"
+                value={settings.access_mode}
+                onChange={(value) =>
+                  setSettings((previous) => ({
+                    ...previous,
+                    access_mode: value as ExamSettings['access_mode'],
+                  }))
+                }
+                options={[
+                  { value: 'login_required', label: 'Yêu cầu đăng nhập' },
+                  { value: 'name_required', label: 'Yêu cầu nhập tên' },
+                  { value: 'anonymous', label: 'Ẩn danh' },
+                ]}
+              />
+            </div>
+          )}
+
+          <div className="field">
+            <label htmlFor="exam-max-attempts">Giới hạn số lượt</label>
+            <input
+              id="exam-max-attempts"
+              className="input tabular"
+              type="number"
+              min={1}
+              value={maxAttemptsInput}
+              onChange={(e) => setMaxAttemptsInput(e.target.value)}
+              placeholder="Không giới hạn"
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="exam-duration-minutes">Thời lượng (phút)</label>
+            <input
+              id="exam-duration-minutes"
+              className="input tabular"
+              type="number"
+              min={1}
+              value={durationMinutesInput}
+              onChange={(e) => setDurationMinutesInput(e.target.value)}
+              placeholder="Không giới hạn"
+            />
           </div>
         </div>
-      </AccordionSection>
+      </section>
+
+      <section className="exam-config-section">
+        <SectionHeading className="heading-sm">Đảo thứ tự &amp; Hiển thị kết quả</SectionHeading>
+        <div className="exam-checkbox-groups">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={settings.shuffle_questions}
+              onChange={(e) =>
+                setSettings((prev) => ({ ...prev, shuffle_questions: e.target.checked }))
+              }
+            />
+            <span>Đảo thứ tự câu hỏi</span>
+          </label>
+
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={settings.shuffle_choices}
+              onChange={(e) =>
+                setSettings((prev) => ({ ...prev, shuffle_choices: e.target.checked }))
+              }
+            />
+            <span>Đảo thứ tự lựa chọn</span>
+          </label>
+
+          <span aria-hidden="true" className="exam-checkbox-spacer" />
+
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={settings.show_score}
+              onChange={(e) =>
+                setSettings((prev) => ({ ...prev, show_score: e.target.checked }))
+              }
+            />
+            <span>Hiện điểm sau nộp</span>
+          </label>
+
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={settings.show_correct_answers}
+              onChange={(e) =>
+                setSettings((prev) => ({ ...prev, show_correct_answers: e.target.checked }))
+              }
+            />
+            <span>Hiện đáp án đúng</span>
+          </label>
+
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={settings.show_explanation}
+              onChange={(e) =>
+                setSettings((prev) => ({ ...prev, show_explanation: e.target.checked }))
+              }
+            />
+            <span>Hiện giải thích</span>
+          </label>
+        </div>
+
+        {settings.show_explanation && !settings.show_correct_answers && (
+          <div className="notice warn" role="note">
+            <span>
+              Đang bật Hiện giải thích nhưng tắt Hiện đáp án đúng; lời giải có thể tiết lộ đáp án cho người làm.
+            </span>
+          </div>
+        )}
+      </section>
 
       {(isCreateMode || inDrawer) && !externalActions && (
         <div className="actions" style={{ justifyContent: 'flex-end' }}>

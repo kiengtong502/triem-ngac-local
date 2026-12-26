@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import QuestionEditor from '../features/library/QuestionEditor';
-import QuestionImages, { attemptImageUrl } from '../components/QuestionImages';
+import QuestionImages, { attemptImageUrl, hasDisplayCaption } from '../components/QuestionImages';
 import type { components } from '../api/types';
 
 const q: components['schemas']['QuestionDraft'] = {
@@ -55,10 +55,15 @@ test('upload FormData only, edit alt and text, reorder/remove refs; 409 retains 
   expect(within(group).getByLabelText('Mô tả ảnh 1')).toHaveValue('First diagram');
 });
 
-test('upload error retries without saving unrelated text; required alt blocks save; network retains refs', async () => {
+test('upload error retries without saving unrelated text; blank alt saves default; network retains refs', async () => {
   let failed = true;
+  let putBody: any;
   const fetcher = vi.fn(async (_url, init) => {
-    if (failed || init?.method === 'PUT') { failed = false; throw new TypeError('offline'); }
+    if (init?.method === 'PUT') {
+      putBody = JSON.parse(init.body);
+      throw new TypeError('offline');
+    }
+    if (failed) { failed = false; throw new TypeError('offline'); }
     return new Response(JSON.stringify({ id: 'asset', width: 20, height: 10, media_type: 'image/png', size_bytes: 80 }), { status: 201 });
   });
   vi.stubGlobal('fetch', fetcher);
@@ -69,7 +74,8 @@ test('upload error retries without saving unrelated text; required alt blocks sa
   fireEvent.click(within(group).getByRole('button', { name: 'Thử tải lại' }));
   await within(group).findByText('Đã tải ảnh');
   fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
-  expect(fetcher.mock.calls).toHaveLength(2);
+  await waitFor(() => expect(fetcher.mock.calls).toHaveLength(3));
+  expect(putBody.question.choices[0].images[0].alt).toBe('Hình lựa chọn A');
   fireEvent.change(within(group).getByLabelText('Mô tả ảnh 1'), { target: { value: 'Choice diagram' } });
   fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
   await screen.findAllByText(/Không thể kết nối/);
@@ -112,11 +118,11 @@ test('empty image editors use labelled picker buttons; existing images collapse 
   expect(screen.queryByText(/PNG, JPEG/)).not.toBeInTheDocument();
 });
 
-test('invalid alt opens and focuses, cannot collapse; question navigation ignores late upload', async () => {
+test('invalid alt (>500 chars) opens and focuses, cannot collapse; question navigation ignores late upload', async () => {
   let resolve!: (value: Response) => void;
   vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(r => { resolve = r; })));
   const props = { bankId: 'bank', chapters: [{ id: 'chapter', title: 'Chapter', order: 0 }], onSaved: vi.fn() };
-  const view = render(<QuestionEditor {...props} question={{ ...q, stem_images: [{ asset_id: 'asset', alt: ' ' }] }} />);
+  const view = render(<QuestionEditor {...props} question={{ ...q, stem_images: [{ asset_id: 'asset', alt: 'a'.repeat(501) }] }} />);
   fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
   await waitFor(() => expect(screen.getByLabelText('Mô tả ảnh 1')).toHaveFocus());
   expect(screen.getByRole('button', { name: 'Thu gọn ảnh câu hỏi' })).toBeDisabled();
@@ -125,6 +131,35 @@ test('invalid alt opens and focuses, cannot collapse; question navigation ignore
   resolve(new Response(JSON.stringify({ id: 'late' }), { status: 201 }));
   await waitFor(() => expect(screen.queryByText('Đã tải ảnh')).not.toBeInTheDocument());
   expect(screen.queryByLabelText('Mô tả ảnh 1')).not.toBeInTheDocument();
+});
+
+test('blank alt saves successfully with hidden default alt for stem and choices', async () => {
+  let putBody: any;
+  vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
+    putBody = JSON.parse(init.body);
+    return Response.json({ ...putBody.question, revision: 3 }, { status: 200 });
+  }));
+  const saved = vi.fn();
+  render(
+    <QuestionEditor
+      bankId="bank"
+      question={{
+        ...q,
+        stem_images: [{ asset_id: 'stem-asset', alt: '   ' }],
+        choices: [
+          { id: 'c1', content: [{ text: 'A', bold: false, underline: false }], images: [{ asset_id: 'c1-asset', alt: '' }] },
+          { id: 'c2', content: [{ text: 'B', bold: false, underline: false }], images: [{ asset_id: 'c2-asset', alt: ' ' }] },
+        ],
+      }}
+      chapters={[{ id: 'chapter', title: 'Chapter', order: 0 }]}
+      onSaved={saved}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+  await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+  expect(putBody.question.stem_images[0].alt).toBe('Hình minh họa');
+  expect(putBody.question.choices[0].images[0].alt).toBe('Hình lựa chọn A');
+  expect(putBody.question.choices[1].images[0].alt).toBe('Hình lựa chọn B');
 });
 
 test('pending upload keeps expanded state and collapse label synchronized and disabled', async () => {
@@ -138,8 +173,9 @@ test('pending upload keeps expanded state and collapse label synchronized and di
   expect(collapse).toBeDisabled();
   expect(collapse).toHaveAttribute('aria-expanded', 'true');
   resolve(Response.json({ id: 'new' }, { status: 201 }));
-  await waitFor(() => expect(within(stem).getByLabelText('Mô tả ảnh 2')).toHaveFocus());
-  expect(collapse).toBeDisabled();
+  await waitFor(() => expect(within(stem).getByText('Đã tải ảnh')).toBeVisible());
+  expect(within(stem).getByLabelText('Mô tả ảnh 2')).toBeVisible();
+  expect(collapse).toBeEnabled();
 });
 
 test('two image uploads keep save disabled until both complete', async () => {
@@ -168,4 +204,34 @@ test('removing a choice during upload clears its pending state and ignores late 
   await waitFor(() => expect(screen.getByRole('button', { name: 'Lưu nháp' })).toBeEnabled());
   resolve(Response.json({ id: 'late' }, { status: 201 }));
   await waitFor(() => expect(screen.queryByText('Đã tải ảnh')).not.toBeInTheDocument());
+});
+
+test('QuestionImages shows figcaption for specific captions and hides it for generic defaults and math', () => {
+  expect(hasDisplayCaption('Hình 1')).toBe(true);
+  expect(hasDisplayCaption('Hình 2')).toBe(true);
+  expect(hasDisplayCaption('Đồ thị hàm số y = x^2')).toBe(true);
+  expect(hasDisplayCaption('')).toBe(false);
+  expect(hasDisplayCaption('   ')).toBe(false);
+  expect(hasDisplayCaption('Hình minh họa')).toBe(false);
+  expect(hasDisplayCaption('Hình minh họa câu 1')).toBe(false);
+  expect(hasDisplayCaption('Hình lựa chọn A')).toBe(false);
+  expect(hasDisplayCaption('Công thức toán học')).toBe(false);
+
+  const { container } = render(
+    <QuestionImages
+      images={[
+        { asset_id: 'a1', alt: 'Hình 1' },
+        { asset_id: 'a2', alt: 'Hình 2' },
+        { asset_id: 'a3', alt: 'Hình minh họa câu 1' },
+        { asset_id: 'a4', alt: 'Hình lựa chọn A' },
+        { asset_id: 'a5', alt: 'Công thức toán học' },
+      ]}
+      imageUrl={attemptImageUrl('attempt', 'item')}
+    />,
+  );
+
+  const captions = Array.from(container.querySelectorAll('figcaption.question-image-caption')).map((el) => el.textContent);
+  expect(captions).toEqual(['Hình 1', 'Hình 2']);
+  expect(container.querySelectorAll('figure.question-image')).toHaveLength(2);
+  expect(container.querySelectorAll('div.question-image')).toHaveLength(3);
 });
