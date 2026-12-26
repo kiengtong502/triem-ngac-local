@@ -126,7 +126,7 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
     const container = collectionRef.current;
     if (!container) return;
     container.querySelectorAll<HTMLElement>('.bank-item').forEach((node) => {
-      node.classList.remove('sort-up', 'sort-down', 'sort-name', 'sort-count');
+      node.classList.remove('sort-up', 'sort-down', 'sort-name');
     });
   }, []);
 
@@ -248,7 +248,6 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
       node.classList.toggle('sort-up', up);
       node.classList.toggle('sort-down', down);
       node.classList.toggle('sort-name', isSort && sortKey === 'name');
-      node.classList.toggle('sort-count', isSort && sortKey === 'created');
 
       if (Math.abs(dx) + Math.abs(dy) > 1 || motion === 'view') {
         const anim = node.animate(
@@ -268,14 +267,14 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
         anim.finished
           .then(() => {
             anim.cancel();
-            node.classList.remove('sort-up', 'sort-down', 'sort-name', 'sort-count');
+            node.classList.remove('sort-up', 'sort-down', 'sort-name');
             activeAnimationsRef.current = activeAnimationsRef.current.filter((a) => a !== anim);
           })
           .catch(() => {
-            node.classList.remove('sort-up', 'sort-down', 'sort-name', 'sort-count');
+            node.classList.remove('sort-up', 'sort-down', 'sort-name');
           });
       } else {
-        node.classList.remove('sort-up', 'sort-down', 'sort-name', 'sort-count');
+        node.classList.remove('sort-up', 'sort-down', 'sort-name');
       }
     }
   }, [filteredBanks, pagedBanks, sortKey, createdDir, nameDir, view]);
@@ -894,7 +893,7 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
                 </span>
                 {bank.issue_count > 0 && (
                   <div>
-                    <span className="badge badge-warn tabular">{bank.issue_count} cần rà</span>
+                    <span className="badge badge-warn tabular">{bank.issue_count} cần kiểm tra</span>
                   </div>
                 )}
               </div>

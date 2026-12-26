@@ -567,7 +567,7 @@ export function AppLayout({
   }, [activeNav, mode, isBottomMenuOpen, menu]);
 
   // Position Popover #408/#413 and focus first menuitem
-  const moveHighlight = useCallback((item: HTMLElement | null) => {
+  const moveHighlight = useCallback((item: HTMLElement | null, immediate = false) => {
     const pop = popoverRef.current;
     const hl = highlightRef.current;
     if (!pop || !hl) return;
@@ -575,9 +575,20 @@ export function AppLayout({
       hl.style.opacity = '0';
       return;
     }
+    const height = `${item.offsetHeight}px`;
+    const transform = `translateY(${item.offsetTop - pop.clientTop}px)`;
+    if (immediate || hl.style.opacity !== '1') {
+      hl.style.transition = 'none';
+      hl.style.height = height;
+      hl.style.transform = transform;
+      hl.style.opacity = '1';
+      void hl.offsetHeight;
+      hl.style.transition = '';
+      return;
+    }
     hl.style.opacity = '1';
-    hl.style.height = `${item.offsetHeight}px`;
-    hl.style.transform = `translateY(${item.offsetTop - pop.clientTop}px)`;
+    hl.style.height = height;
+    hl.style.transform = transform;
   }, []);
 
   const positionPopover = useCallback(() => {
@@ -624,7 +635,7 @@ export function AppLayout({
     });
     if (items[0]) {
       items[0].focus();
-      moveHighlight(items[0]);
+      moveHighlight(items[0], true);
     }
   }, [menu, positionPopover, moveHighlight]);
 
@@ -641,7 +652,7 @@ export function AppLayout({
         pop.contains(active) &&
         active.matches('[role="menuitem"]')
       ) {
-        moveHighlight(active);
+        moveHighlight(active, true);
       } else {
         moveHighlight(null);
       }

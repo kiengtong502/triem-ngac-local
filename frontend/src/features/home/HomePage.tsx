@@ -29,7 +29,7 @@ const DEMO_CHOICES: ReadonlyArray<{
 const FAQS: ReadonlyArray<[question: string, answer: ReactNode]> = [
   [
     'Triếm Ngặc giúp tôi làm gì?',
-    'Ứng dụng chuyển file câu hỏi trắc nghiệm (đã có câu và lựa chọn A/B/C/D) thành bộ câu hỏi để bạn rà đáp án, chỉnh ảnh, rồi tạo đề tự ôn. Không tự sinh câu hỏi từ tài liệu lý thuyết.',
+    'Ứng dụng chuyển file câu hỏi trắc nghiệm (đã có câu và lựa chọn A/B/C/D) thành bộ câu hỏi để bạn kiểm tra đáp án, chỉnh ảnh, rồi tạo đề tự ôn. Không tự sinh câu hỏi từ tài liệu lý thuyết.',
   ],
   [
     'Tôi cần chuẩn bị tệp thế nào?',
@@ -193,7 +193,7 @@ function HomeFooter() {
             </div>
             <a
               className="home-footer-github"
-              href="https://github.com/kiengtong502/triem-ngac"
+              href="https://github.com/kiengtong502/triem-ngac-web-app"
             >
               GitHub
             </a>
@@ -510,7 +510,7 @@ export default function HomePage(): React.JSX.Element {
             viewport={{ once: true, amount: 'some' }}
             transition={{ duration: revealDuration, ease: EASE }}
           >
-            <h2 id="guide-title">Chuẩn bị file trắc nghiệm để dễ rà hơn</h2>
+            <h2 id="guide-title">Chuẩn bị file trắc nghiệm để dễ kiểm tra hơn</h2>
             <p>
               Đánh số câu, dùng nhãn A, B, C, D và ghi rõ đáp án hoặc bảng đáp án ở cuối đề.
             </p>

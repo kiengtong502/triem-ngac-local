@@ -35,14 +35,14 @@ it.each(['pending', 'rejected'])('renders public content while dependencies are 
   expect(screen.getByRole('link', { name: 'Bắt đầu từ tài liệu' })).toHaveAttribute('href', '/import');
   expect(screen.getByRole('heading', { name: 'Làm gì được với Triếm Ngặc' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Một luồng xử lý từ tài liệu đến bài tự ôn' })).not.toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: 'Chuẩn bị file trắc nghiệm để dễ rà hơn' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Chuẩn bị file trắc nghiệm để dễ kiểm tra hơn' })).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Câu hỏi thường gặp' })).toBeInTheDocument();
   const footer = screen.getByRole('contentinfo');
   expect(footer).toBeInTheDocument();
   const footerLinks = within(footer).getAllByRole('link');
   expect(footerLinks).toHaveLength(1);
   expect(footerLinks[0]).toHaveAccessibleName('GitHub');
-  expect(footerLinks[0]).toHaveAttribute('href', 'https://github.com/kiengtong502/triem-ngac');
+  expect(footerLinks[0]).toHaveAttribute('href', 'https://github.com/kiengtong502/triem-ngac-web-app');
   expect(within(footer).queryByText('Sản phẩm')).not.toBeInTheDocument();
   expect(within(footer).queryByText('Tài liệu')).not.toBeInTheDocument();
   expect(within(footer).queryByText('Mã nguồn')).not.toBeInTheDocument();

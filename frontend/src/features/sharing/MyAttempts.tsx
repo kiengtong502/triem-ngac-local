@@ -151,19 +151,33 @@ export default function MyAttempts() {
                             <span className="badge tabular">Vòng ôn {row.draw_round}</span>
                           )}
                         </div>
-                        <p className="muted tabular" style={{ margin: 0 }}>
-                          {row.mode === 'exam' ? 'Kiểm tra' : 'Luyện tập'} · {row.total_questions}{' '}
-                          câu · Bắt đầu:{' '}
-                          <time dateTime={row.started_at}>
-                            {new Date(row.started_at).toLocaleString('vi-VN')}
-                          </time>
+                        <p className="muted tabular attempt-row-meta" style={{ margin: 0 }}>
+                          <span className="attempt-meta-summary">
+                            {row.mode === 'exam' ? 'Kiểm tra' : 'Luyện tập'} · {row.total_questions}{' '}
+                            câu
+                          </span>
+                          <span className="attempt-meta-sep" aria-hidden="true">
+                            {' '}
+                            ·{' '}
+                          </span>
+                          <span className="attempt-meta-time">
+                            Bắt đầu:{' '}
+                            <time dateTime={row.started_at}>
+                              {new Date(row.started_at).toLocaleString('vi-VN')}
+                            </time>
+                          </span>
                           {row.submitted_at && (
                             <>
-                              {' '}
-                              · Kết thúc:{' '}
-                              <time dateTime={row.submitted_at}>
-                                {new Date(row.submitted_at).toLocaleString('vi-VN')}
-                              </time>
+                              <span className="attempt-meta-sep" aria-hidden="true">
+                                {' '}
+                                ·{' '}
+                              </span>
+                              <span className="attempt-meta-time">
+                                Kết thúc:{' '}
+                                <time dateTime={row.submitted_at}>
+                                  {new Date(row.submitted_at).toLocaleString('vi-VN')}
+                                </time>
+                              </span>
                             </>
                           )}
                         </p>

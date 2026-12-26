@@ -222,14 +222,14 @@ export default function JobStatus({ jobId: propJobId }: { jobId?: string }) {
               <div className="stat-num tabular">
                 {appliedImages} / {pendingImages}
               </div>
-              <div className="stat-lbl">Ảnh đã gắn / chờ rà</div>
+              <div className="stat-lbl">Ảnh đã gắn / chờ kiểm tra</div>
             </div>
           </div>
 
           {(status.issue_count > 0 || hasImageWarnings || status.error_code) && (
             <div className="notice warn">
               {status.issue_count > 0 && (
-                <span>Có {status.issue_count} điểm cần rà soát khi mở bộ câu hỏi. </span>
+                <span>Có {status.issue_count} mục cần kiểm tra khi mở bộ câu hỏi. </span>
               )}
               {status.image_discovery?.state === 'partial' && (
                 <span>Quét ảnh chỉ xong một phần, hãy kiểm tra thêm trong khay ảnh. </span>
@@ -328,13 +328,13 @@ export default function JobStatus({ jobId: propJobId }: { jobId?: string }) {
               Ảnh từ tài liệu
               {pendingImages + blockedImages > 0 && (
                 <span className="badge badge-warn tabular">
-                  {pendingImages + blockedImages} chờ rà
+                  {pendingImages + blockedImages} chờ kiểm tra
                 </span>
               )}
             </button>
           </div>
           <p className="field-hint" style={{ margin: 0 }}>
-            Ảnh rõ vị trí được tự gắn vào câu hỏi; ảnh còn lại nằm trong khay chờ rà.
+            Ảnh rõ vị trí được tự gắn vào câu hỏi; ảnh còn lại nằm trong khay chờ kiểm tra.
           </p>
           {imagesOpen && <ImportedImageReview bankId={status.bank_id} importId={status.id} />}
         </div>

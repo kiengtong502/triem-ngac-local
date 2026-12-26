@@ -30,7 +30,7 @@ test('shows_pending_and_blocked_candidates_after_reload', async () => {
   setup();
   expect(await screen.findByText('Ảnh không hợp lệ hoặc bị hỏng')).toBeVisible();
   expect(screen.getByText(/Quét một phần/)).toBeVisible();
-  expect(screen.getByRole('img', { name: 'Ảnh chờ rà body/p1' })).toHaveAttribute('src', '/api/v1/images/asset');
+  expect(screen.getByRole('img', { name: 'Ảnh chờ kiểm tra body/p1' })).toHaveAttribute('src', '/api/v1/images/asset');
   expect(screen.getAllByText('Bỏ qua')).toHaveLength(2);
 });
 
@@ -111,7 +111,7 @@ test('shows_page_region_and_truncated_discovery_warnings_without_candidates', as
 
 test('thumbnail_opens_inplace_modal_and_returns_focus_without_blank_link', async () => {
   setup();
-  const trigger = await screen.findByRole('button', { name: 'Xem lớn: Ảnh chờ rà body/p1' });
+  const trigger = await screen.findByRole('button', { name: 'Xem lớn: Ảnh chờ kiểm tra body/p1' });
   expect(document.querySelector('a[target="_blank"]')).toBeNull();
   fireEvent.click(trigger);
   const dialog = await screen.findByRole('dialog', { name: 'Ảnh nguồn body/p1' });

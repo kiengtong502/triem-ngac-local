@@ -1419,7 +1419,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
           {bank && (
             <div className="muted tabular">
               {bank.question_count} câu · {bank.chapters.length} chương
-              {bank.issue_count > 0 ? ` · ${bank.issue_count} câu cần rà` : ''}
+              {bank.issue_count > 0 ? ` · ${bank.issue_count} câu cần kiểm tra` : ''}
             </div>
           )}
         </div>
@@ -1535,6 +1535,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
               {view === 'questions' && (
                 <motion.span
                   layoutId="review-main-tab-indicator"
+                  layoutDependency={view}
                   className="seg-indicator seg-indicator-pill"
                   transition={segTransition}
                   aria-hidden="true"
@@ -1552,6 +1553,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
               {view === 'flow' && (
                 <motion.span
                   layoutId="review-main-tab-indicator"
+                  layoutDependency={view}
                   className="seg-indicator seg-indicator-pill"
                   transition={segTransition}
                   aria-hidden="true"
@@ -1569,6 +1571,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
               {view === 'unclassified' && (
                 <motion.span
                   layoutId="review-main-tab-indicator"
+                  layoutDependency={view}
                   className="seg-indicator seg-indicator-pill"
                   transition={segTransition}
                   aria-hidden="true"
@@ -1601,7 +1604,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
             transition={{ duration: reducedMotion ? 0 : 0.2, ease: BANK_CONTENT_EASE }}
           >
-            <aside className="surface stack" aria-label="Khay rà ảnh">
+            <aside className="surface stack" aria-label="Khay kiểm tra ảnh">
               <div className="section-head" style={{ margin: 0 }}>
                 <div>
                   <h2>Ảnh từ tài liệu</h2>
@@ -1784,7 +1787,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                 <Select
                   id="issue-filter"
                   className="select question-issue-select"
-                  aria-label="Lọc theo mã lỗi rà soát"
+                  aria-label="Lọc theo lỗi cần kiểm tra"
                   value={issueFilter}
                   onChange={(value) => {
                     if (!mayDiscard() || structurePending) return;
@@ -1797,7 +1800,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                   options={[
                     { value: '', label: 'Tất cả câu hỏi' },
                     { value: 'missing_answer', label: 'Chưa có đáp án' },
-                    { value: 'format_review', label: 'Cần rà soát định dạng' },
+                    { value: 'format_review', label: 'Cần kiểm tra định dạng' },
                     { value: 'choice_count_warning', label: 'Cảnh báo số lựa chọn' },
                     { value: 'pdf_complex_math_suspected', label: 'Nghi có công thức toán khó đọc' },
                   ]}
@@ -1823,7 +1826,9 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
             )}
 
             <p className="field-hint tabular" style={{ margin: 0 }}>
-              Hiện {visibleQuestions.length}/{totalQuestions} câu
+              {visibleQuestions.length === totalQuestions
+                ? `${totalQuestions} câu`
+                : `${visibleQuestions.length} / ${totalQuestions} câu`}
               {questionSearch.trim() && totalQuestions > questions.length
                 ? searchIndexLoading
                   ? ' · đang tải toàn bộ câu để tìm…'
@@ -2118,6 +2123,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                       {selected && (
                         <motion.span
                           layoutId="review-subtab-indicator"
+                          layoutDependency={activeTab}
                           className="seg-indicator"
                           transition={segTransition}
                           aria-hidden="true"
@@ -2363,7 +2369,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                 exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
                 transition={{ duration: reducedMotion ? 0 : 0.2, ease: BANK_CONTENT_EASE }}
               >
-                <aside className="surface stack" aria-label="Khay rà ảnh">
+                <aside className="surface stack" aria-label="Khay kiểm tra ảnh">
                   <div className="section-head" style={{ margin: 0 }}>
                     <div>
                       <h2>Ảnh từ tài liệu</h2>

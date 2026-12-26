@@ -36,6 +36,7 @@
   --primary-hover: #1E40AF;
   --on-primary: #FFFFFF;
   --primary-soft: #DBEAFE;
+  --primary-text: var(--primary);
 
   --ok: #15803D;
   --ok-soft: #DCFCE7;
@@ -126,6 +127,7 @@
   --primary-hover: #3B82F6;
   --on-primary: #FFFFFF;
   --primary-soft: rgba(37, 99, 235, 0.18);
+  --primary-text: #60A5FA;
 
   --ok: #4ADE80;
   --ok-soft: rgba(74, 222, 128, 0.14);

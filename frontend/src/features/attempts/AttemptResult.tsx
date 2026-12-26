@@ -355,7 +355,7 @@ function AttemptResultSession() {
                           {(isSelected || isCorrect) && (
                             <span className="actions">
                               {isSelected && <span className="badge">Bạn chọn</span>}
-                              {isCorrect && <span className="badge badge-ok">Đáp án đúng</span>}
+                              {isCorrect && !isSelected && <span className="badge badge-ok">Đáp án đúng</span>}
                             </span>
                           )}
                         </li>

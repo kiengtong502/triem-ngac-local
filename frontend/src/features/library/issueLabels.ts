@@ -4,7 +4,7 @@ const QUESTION_ISSUE_LABELS: Record<string, { label: string; detail: string }> =
     detail: 'Câu hỏi chưa chọn đáp án đúng.',
   },
   format_review: {
-    label: 'Cần rà soát định dạng',
+    label: 'Cần kiểm tra định dạng',
     detail: 'Định dạng lựa chọn cần xác nhận.',
   },
   choice_count_warning: {

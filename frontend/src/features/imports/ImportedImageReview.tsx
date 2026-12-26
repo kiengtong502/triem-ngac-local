@@ -16,7 +16,7 @@ type Target = components['schemas']['ImageResolutionTarget'];
 type Action = components['schemas']['ImageResolution'];
 
 const labels: Record<string, string> = {
-  pending: 'Chờ rà',
+  pending: 'Chờ kiểm tra',
   blocked: 'Không đọc được',
   applied: 'Đã gắn',
   ignored: 'Đã bỏ qua',
@@ -462,7 +462,7 @@ function CandidateCard({
             <button
               type="button"
               className="import-image-thumb-btn"
-              aria-label={`Xem lớn: Ảnh chờ rà ${c.source_key}`}
+              aria-label={`Xem lớn: Ảnh chờ kiểm tra ${c.source_key}`}
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -473,7 +473,7 @@ function CandidateCard({
               <img
                 className="import-image-thumb"
                 src={apiUrl(`/api/v1/images/${c.asset_id}`)}
-                alt={`Ảnh chờ rà ${c.source_key}`}
+                alt={`Ảnh chờ kiểm tra ${c.source_key}`}
               />
             </button>
             {large &&
@@ -481,7 +481,7 @@ function CandidateCard({
                 <ImageLightboxModal
                   title={String(c.locator.alt_hint || `Ảnh nguồn ${c.source_key}`)}
                   src={apiUrl(`/api/v1/images/${c.asset_id}`)}
-                  alt={`Ảnh chờ rà ${c.source_key}`}
+                  alt={`Ảnh chờ kiểm tra ${c.source_key}`}
                   onClose={() => setLarge(false)}
                 />,
                 document.body,
@@ -553,7 +553,7 @@ function CandidateCard({
 
         {!resolved && (
           <fieldset disabled={disabled} className="stack-sm">
-            <legend className="sr-only">Rà ảnh</legend>
+            <legend className="sr-only">Kiểm tra ảnh</legend>
             {c.state !== 'blocked' && (
               <>
                 <label className="field">
