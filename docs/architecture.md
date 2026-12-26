@@ -1,111 +1,90 @@
 # Kiến trúc hệ thống
 
-Tài liệu này mô tả kiến trúc kỹ thuật của **Triếm Ngặc**: cách phân tách giữa giao diện React, máy chủ API FastAPI, tiến trình worker nhập liệu, cơ sở dữ liệu PostgreSQL và vùng lưu trữ tệp cục bộ `DATA_DIR`. Phần mô tả chi tiết nghiệp vụ và trải nghiệm người dùng nằm tại [Chức năng sản phẩm](features.md).
+Triếm Ngặc tách thành bốn thành phần chính: giao diện React SPA, máy chủ API FastAPI, tiến trình worker nhập tài liệu, và lớp lưu trữ gồm cơ sở dữ liệu (mặc định SQLite cục bộ, tương thích PostgreSQL 16) cùng thư mục tệp `DATA_DIR`. Phần nghiệp vụ và luồng màn hình xem thêm tại [Chức năng sản phẩm](features.md).
 
-## 1. Sơ đồ kiến trúc tổng thể
+## 1. Sơ đồ tổng thể
 
 ```mermaid
 flowchart LR
-    Browser["Trình duyệt (React 19 + Vite)"] -->|"/api/v1/* (Vite proxy khi dev)"| API["FastAPI API (Python 3.12+)"]
-    API -->|"SQLAlchemy 2 + psycopg 3"| DB["PostgreSQL 16 (19 bảng + JSONB)"]
+    Browser["Trình duyệt (React 19 SPA)"] -->|"HTTP :8100 (/api/v1/* + static dist)"| API["FastAPI API (Python 3.12+)"]
+    API -->|"SQLAlchemy 2"| DB["SQLite (data/triem_ngac.db · 19 bảng)"]
     API -->|"Đọc/ghi tệp & ảnh (kiểm tra quyền)"| Storage["DATA_DIR (tệp nguồn + images/)"]
-    Worker["Import Worker (app.imports.worker)"] -->|"Khóa hàng đợi & checkpoint"| DB
+    Worker["Import Worker (app.imports.worker)"] -->|"advisory_lock & checkpoint"| DB
     Worker -->|"Đọc PDF/DOCX/MD/TXT & chuẩn hóa ảnh"| Storage
-
 ```
 
-Hệ thống vận hành theo 3 tiến trình độc lập ở môi trường phát triển cục bộ:
+Khi chạy cục bộ bằng `start.bat`, hệ thống mở 2 tiến trình nền trên một cổng duy nhất `http://127.0.0.1:8100/`:
 
-1. **Frontend (Vite / React):** Ứng dụng SPA giao tiếp với backend hoàn toàn qua REST `/api/v1/*`.
+1. FastAPI + Uvicorn phục vụ đồng thời bản build tĩnh `frontend/dist/` (React SPA, Be Vietnam Pro, KaTeX) và các endpoint REST `/api/v1/*`.
+2. Import Worker (`python -m app.imports.worker`) giữ `COORDINATOR_LOCK`, quét hàng đợi `import_jobs` trong cơ sở dữ liệu và tạo subprocess riêng cho từng tác vụ (`--job <id>`) để không chặn các request HTTP.
 
-2. **Backend API (FastAPI + Uvicorn):** Xử lý xác thực, quản lý kho câu hỏi, đề thi, làm bài, chia sẻ, thống kê và phục vụ ảnh có kiểm tra quyền.
+Lúc phát triển giao diện có hot-reload, Vite chạy thêm ở cổng `5173` và proxy `/api` sang FastAPI.
 
-3. **Import Worker (`python -m app.imports.worker`):** Tiến trình nền đọc hàng đợi `import_jobs` trong PostgreSQL để phân tích tài liệu và trích xuất ảnh mà không làm nghẽn request HTTP.
+## 2. Frontend (`frontend/src/`)
 
-## 2. Kiến trúc Frontend (`frontend/src/`)
+Giao diện viết bằng React 19, TypeScript 5.9, Vite 8, React Router 8, KaTeX, Lucide React và CSS thuần (`tokens.css`, `styles.css`). Mã nguồn chia theo miền nghiệp vụ trong `src/features/` (`home`, `auth`, `library`, `imports`, `exams`, `sharing`, `attempts`, `analytics`).
 
-- **Công nghệ cốt lõi:** React 19, TypeScript 5.9, Vite 8, React Router 8, KaTeX (kết xuất công thức toán học), Lucide React và CSS thuần (`tokens.css`, `styles.css`).
+Khung màn hình trong `src/components/AppShell.tsx` có 3 chế độ:
 
-- **Tổ chức theo feature (`src/features/`):** Mỗi miền nghiệp vụ gom toàn bộ màn hình và tiện ích liên quan trong một thư mục riêng (`home`, `auth`, `library`, `imports`, `exams`, `sharing`, `attempts`, `analytics`).
+- `AppShell` (`mode="app"`) dùng cho trang chủ `/` và các màn quản lý, gồm thanh điều hướng trái có thể thu gọn trên desktop/tablet, thanh đáy trên màn hình nhỏ hơn `768px`, và thanh ngữ cảnh kèm breadcrumb.
+- `CompactShell` / `StandaloneLayout` (`mode="compact"`) dùng cho `/login`, `/register`, `/s/:token` và `/attempts/:attemptId/result`, ẩn điều hướng chính và giữ phần đầu gọn.
+- `FocusShell` / `FocusLayout` (`mode="focus"`) dùng cho màn làm bài `/attempts/:attemptId`, bỏ điều hướng chung để giữ lại thanh nhiệm vụ `#header-task` và dải thao tác `#focus-actions`.
 
-- **Ba chế độ khung màn hình (`src/components/AppShell.tsx`):**
-  - `AppShell` (`mode="app"`): Trang chủ `/` và toàn bộ không gian quản lý (Left Rail thu gọn được trên desktop/tablet, Bottom Bar trên di động `< 768px`, Smart Sticky Context Header kèm Breadcrumbs).
+Trong `src/App.tsx`, trang chủ `/` nằm ngoài `HealthGate` nên mở được ngay cả khi API chưa chạy. Các trang còn lại đi qua `HealthGate` (gọi `GET /api/v1/health` một lần mỗi phiên tải và cho phép bấm Thử lại nếu mất kết nối). Khi chạy `AUTH_MODE=multi_user`, `CreatorGuard` bảo vệ các route quản lý (`/banks`, `/import`, `/exams/*`, `/my-attempts`, `/imports/*`) và chuyển khách sang `/login?returnTo=...` có kiểm tra đường dẫn nội bộ.
 
-  - `CompactShell` / `StandaloneLayout` (`mode="compact"`): Dành cho `/login`, `/register`, `/s/:token`, `/attempts/:attemptId/result` — ẩn thanh điều hướng chính, giữ header gọn.
+Để giữ kiểu dữ liệu khớp với backend, `backend/app/export_openapi.py` xuất `backend/openapi.json` rồi `npm run api:types` sinh `frontend/src/api/types.ts` bằng `openapi-typescript`.
 
-  - `FocusShell` / `FocusLayout` (`mode="focus"`): Dành cho màn làm bài `/attempts/:attemptId` — loại bỏ điều hướng website, chỉ giữ thanh nhiệm vụ `#header-task` và dải thao tác `#focus-actions`.
+## 3. Backend (`backend/app/`)
 
-- **Cổng kiểm tra kết nối và bảo vệ định tuyến (`src/App.tsx`):**
-  - Trang chủ `/` nằm ngoài `HealthGate` nên luôn mở được ngay cả khi API chưa sẵn sàng.
+Backend chia theo các gói nghiệp vụ độc lập, mỗi gói gồm `models.py`, `schemas.py`, `service.py`, `routes.py` và các file xử lý riêng:
 
-  - `HealthGate` gọi `GET /api/v1/health` một lần cho phiên tải trang và cho phép bấm **Thử lại** khi mất kết nối.
+| Module       | Trách nhiệm chính                                                                                                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth/`      | Chế độ `local` (1 người dùng cục bộ không cần đăng nhập) và `multi_user`: đăng ký, đăng nhập, băm mật khẩu `scrypt`, quản lý `user_sessions`, ký cookie khách và kiểm tra `Origin`.   |
+| `system/`    | Trạng thái lưu trữ SQLite (`/api/v1/system/storage`) và tải bản sao lưu trực tuyến nhất quán bằng `sqlite3.backup()` (`/api/v1/system/backup`).                                       |
+| `library/`   | Kho câu hỏi, chương, câu hỏi, lựa chọn, bản xem sạch (`preview.py`), quản lý ảnh (`image_assets.py`, `image_routes.py`).                                                              |
+| `imports/`   | Lưu tệp nguồn, bộ đọc PDF/DOCX/OMML/MD/TXT (`readers/`), parser, nhận diện đáp án, ghép đáp án và hoàn tác, lõi trích ảnh (`images/`), khay rà ảnh và worker nền.                     |
+| `exams/`     | Cấu hình đề thi, phân bổ chương (`allocation.py`), kiểm tra hợp lệ (`validation.py`) và công bố phiên bản bất biến.                                                                   |
+| `sharing/`   | Quản lý token chia sẻ `/s/:token`, 3 chế độ truy cập và lịch sử cá nhân (`/my/attempts`).                                                                                             |
+| `attempts/`  | Tạo snapshot lượt làm (`snapshot.py`), tiến độ không lặp và lặp câu sai (`non_repeating.py`), chấm điểm, tự nộp khi hết giờ và `retry-wrong`.                                         |
+| `analytics/` | Tổng hợp số liệu theo lượt, theo chương và tỷ lệ đúng cùng phân bố lựa chọn từng câu.                                                                                                 |
 
-  - `CreatorGuard` bảo vệ các route quản lý (`/banks`, `/import`, `/exams/*`, `/my-attempts`, `/imports/*`), chuyển khách sang `/login?returnTo=...` với kiểm tra đích nội bộ.
+Danh mục endpoint xem tại [Tài liệu API](api.md), lược đồ 19 bảng xem tại [Cơ sở dữ liệu và ERD](database.md).
 
-- **Đồng bộ hợp đồng API (OpenAPI → TypeScript):** Backend xuất `backend/openapi.json` qua `backend/app/export_openapi.py`, frontend sinh kiểu dữ liệu tại `frontend/src/api/types.ts` bằng `openapi-typescript` (`npm run api:types`) để đảm bảo khớp DTO lúc biên dịch.
-
-## 3. Kiến trúc Backend (`backend/app/`)
-
-Backend tổ chức theo từng domain module độc lập (mỗi module gồm `models.py`, `schemas.py`, `service.py`, `routes.py` và các module xử lý chuyên biệt):
-
-| Module       | Trách nhiệm chính                                                                                                                                                                           |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth/`      | Đăng ký, đăng nhập, băm mật khẩu `scrypt`, quản lý phiên `user_sessions`, ký cookie khách và kiểm tra `Origin`.                                                                             |
-| `library/`   | Kho câu hỏi, chương, câu hỏi, lựa chọn, bản xem sạch (`preview.py`), ảnh tài sản (`image_assets.py`, `image_routes.py`).                                                                    |
-| `imports/`   | Lưu trữ tệp tải lên, bộ đọc PDF/DOCX/OMML/Markdown/TXT (`readers/`), máy trạng thái parser, nhận diện đáp án, ghép đáp án & hoàn tác, lõi trích ảnh (`images/`), khay rà ảnh và worker nền. |
-| `exams/`     | Cấu hình đề thi, phân bổ chương (`allocation.py`), kiểm tra hợp lệ (`validation.py`) và công bố phiên bản bất biến.                                                                         |
-| `sharing/`   | Quản lý token chia sẻ `/s/:token`, 3 chế độ truy cập và lịch sử cá nhân (`/my/attempts`).                                                                                                   |
-| `attempts/`  | Tạo snapshot lượt làm (`snapshot.py`), tiến độ không lặp và lặp câu sai (`non_repeating.py`), chấm điểm, tự nộp hết giờ và `retry-wrong`.                                                   |
-| `analytics/` | Tổng hợp số liệu theo lượt, theo chương và tỷ lệ đúng/phân bố lựa chọn từng câu.                                                                                                            |
-
-Chi tiết toàn bộ 64 endpoint xem tại [Tài liệu API](api.md); lược đồ 19 bảng xem tại [Cơ sở dữ liệu và Sơ đồ ERD](database.md).
-
-## 4. Kiến trúc đường ống nhập liệu và trích xuất ảnh
+## 4. Đường ống nhập liệu và trích xuất ảnh
 
 ```mermaid
 flowchart TD
     Upload["POST /api/v1/imports"] --> Store["Lưu tệp vào DATA_DIR + tạo import_jobs"]
-    Store --> Worker["Import Worker đọc hàng đợi PostgreSQL"]
+    Store --> Worker["Import Worker đọc hàng đợi SQLite / PostgreSQL"]
     Worker --> Readers["Readers: PDF / DOCX + OMML / MD / TXT"]
     Readers --> Parser["parser.py + answers.py"]
     Parser --> AutoMerge["Tự động ghép đáp án cuối DOCX (nếu có)"]
     Worker --> ImgCore["imports/images/ (không phụ thuộc web/DB)"]
     ImgCore --> ImgCand["image_candidates.py: tự gắn ảnh tin cậy cao + đưa phần còn lại vào khay rà"]
-
 ```
 
-- **Tách biệt lõi xử lý ảnh:** Gói `backend/app/imports/images/` được thiết kế thuần xử lý tài liệu/ảnh, không phụ thuộc FastAPI, SQLAlchemy hay cấu hình môi trường; tầng adapter (`image_candidates.py`) chịu trách nhiệm lưu `image_assets`, `import_image_candidates`, theo dõi tệp đang ghi và cập nhật `checkpoint` để phục hồi an toàn sau gián đoạn.
+Gói `backend/app/imports/images/` chỉ xử lý tài liệu và hình ảnh, không phụ thuộc FastAPI hay SQLAlchemy. Tầng adapter `image_candidates.py` lo phần lưu `image_assets`, `import_image_candidates`, theo dõi tệp đang ghi và cập nhật `checkpoint` để phục hồi sau khi bị ngắt.
 
-- **Chuẩn hóa ảnh:** Mọi ảnh tải lên thủ công và trích xuất tự động đều đi qua cùng bộ chuẩn hóa `normalize.py` (giải mã bằng Pillow, xoay theo EXIF, bỏ toàn bộ metadata, kiểm tra giới hạn byte/pixel và xuất PNG bất biến).
-
-- **Idempotency:** Yêu cầu tạo tác vụ nhập và các thao tác xử lý ảnh trong khay (`image-resolutions`, `image-crops`) sử dụng khóa chống lặp (`import_jobs`, `import_image_operations`) để tránh tạo trùng dữ liệu khi client gửi lại.
+Mọi ảnh tải lên thủ công hoặc trích tự động đều đi qua `normalize.py`: giải mã bằng Pillow, xoay theo EXIF, xóa metadata, kiểm tra giới hạn dung lượng và số điểm ảnh rồi xuất ra PNG. Các yêu cầu tạo tác vụ nhập và xử lý ảnh trong khay (`image-resolutions`, `image-crops`) dùng khóa chống lặp (`import_jobs`, `import_image_operations`) để client gửi lại không tạo bản ghi trùng.
 
 ## 5. Kiểm soát đồng thời và tính bất biến của lịch sử
 
-- **Optimistic locking theo `revision`:** Các thao tác thay đổi cấu trúc kho (chèn, di chuyển, xóa câu/chương) và cập nhật nội dung câu hỏi khóa bản ghi kho trong transaction, kiểm tra `revision` gửi lên từ client và trả `409` nếu dữ liệu đã thay đổi ở phiên khác.
+Các thao tác thay đổi cấu trúc kho (chèn, di chuyển, xóa câu hoặc chương) và cập nhật câu hỏi khóa bản ghi kho trong transaction, đối chiếu `revision` từ client và trả `409` nếu dữ liệu đã đổi ở phiên khác.
 
-- **Snapshot bất biến khi công bố đề và tạo lượt làm:**
-  - Khi công bố đề (`exam_versions`), toàn bộ danh sách câu hỏi, lựa chọn, tham chiếu ảnh (`{asset_id, alt}`) và quy tắc chọn câu được chụp thành JSONB bất biến.
+Lịch sử thi được giữ bất biến qua hai lớp snapshot:
 
-  - Khi bắt đầu lượt làm (`attempts`, `attempt_items`), từng câu hỏi và thứ tự lựa chọn sau khi đảo được chụp riêng; đáp án người làm lưu theo UUID lựa chọn (`selected_choice_id`), không phụ thuộc nhãn A/B/C/D.
+- Khi công bố đề (`exam_versions`), danh sách câu hỏi, lựa chọn, tham chiếu ảnh (`{asset_id, alt}`) và quy tắc rút câu được chụp thành JSON bất biến.
+- Khi bắt đầu lượt làm (`attempts`, `attempt_items`), từng câu hỏi và thứ tự lựa chọn sau khi đảo được chụp riêng; lựa chọn của người làm lưu theo UUID (`selected_choice_id`), không phụ thuộc nhãn A/B/C/D.
 
-  - Nhờ đó, chỉnh sửa hoặc xóa câu/chương trong kho nháp không làm hỏng đề đã công bố, bài đang làm hay lịch sử thống kê cũ.
+Nhờ vậy, việc sửa hoặc xóa câu hỏi trong kho nháp không làm hỏng đề đã công bố hay các bài đã làm trước đó. Với chế độ `non_repeating`, quá trình tính câu đã gặp, rút câu mới và mở vòng ôn mới (`draw_round`) chạy trong transaction khóa bản ghi đề để tránh cấp trùng câu khi có nhiều request cùng lúc.
 
-- **Cấp câu không lặp (`non_repeating`):** Việc tính câu đã gặp, cấp câu cho lượt mới và mở vòng ôn mới (`draw_round`) được thực thi trong transaction khóa bản ghi đề để tránh cấp trùng câu hoặc nhảy vòng khi có nhiều yêu cầu đồng thời.
+## 6. Lưu trữ tệp (`DATA_DIR`) và bảo vệ dữ liệu
 
-## 6. Lưu trữ tệp (`DATA_DIR`) và Bảo vệ dữ liệu
+Tệp nguồn (`<bank_id>/<uuid>.<ext>`) và ảnh chuẩn hóa (`images/...`) nằm trong `DATA_DIR` (mặc định là thư mục `data` tại gốc dự án). Cơ sở dữ liệu chỉ lưu đường dẫn tương đối (`storage_relpath`) và mã băm `sha256`; hàm `resolve_stored_path` chặn truy cập vượt ra ngoài `DATA_DIR`.
 
-- **Tổ chức lưu trữ cục bộ:** Tệp tài liệu nguồn (`<bank_id>/<uuid>.<ext>`) và ảnh chuẩn hóa (`images/...`) lưu dưới `DATA_DIR` (mặc định `backend/data`). Cơ sở dữ liệu chỉ lưu đường dẫn tương đối (`storage_relpath`) và hàm băm `sha256`; hàm `resolve_stored_path` chặn path traversal ra ngoài `DATA_DIR`.
+`DATA_DIR` không được mount công khai. Chủ kho đọc ảnh qua `/api/v1/images/{id}`, còn người làm bài chỉ đọc được ảnh gắn trong đúng câu hỏi của lượt làm qua `/api/v1/attempts/{id}/items/{item_id}/images/{asset_id}`.
 
-- **Phục vụ ảnh qua API có phân quyền:** Không mount `DATA_DIR` làm thư mục static công khai. Chủ kho đọc ảnh qua `/api/v1/images/{id}`; người làm bài chỉ đọc được ảnh gắn trong đúng câu hỏi đã cấp của lượt làm qua `/api/v1/attempts/{id}/items/{item_id}/images/{asset_id}`.
+Ở chế độ `AUTH_MODE=multi_user`, mật khẩu được băm bằng `scrypt` (`n=16384, r=8, p=1`, salt 16 byte ngẫu nhiên). Cookie phiên `triem_ngac_session` (`HttpOnly`, `Secure` theo `COOKIE_SECURE`) giữ token ngẫu nhiên ở trình duyệt và chỉ lưu hash SHA-256 trong `user_sessions`. Cookie khách `triem_ngac_taker` ký bằng HMAC-SHA256 với `SESSION_SECRET`. Ngoài ra, `TrustedHostMiddleware` giới hạn host hợp lệ, middleware kiểm tra `Origin` chặn yêu cầu ghi ngoài `ALLOWED_ORIGINS`, và lỗi validation tại `/api/v1/auth/*` bỏ trường `input` để không làm lộ mật khẩu.
 
-- **Xác thực và bảo vệ phiên:**
-  - Mật khẩu băm bằng `scrypt` (`n=16384, r=8, p=1`, salt 16 byte ngẫu nhiên).
-
-  - Cookie phiên `triem_ngac_session` (`HttpOnly`, `Secure` theo `COOKIE_SECURE`) lưu token ngẫu nhiên phía trình duyệt và chỉ lưu hash SHA-256 trong `user_sessions`.
-
-  - Cookie khách `triem_ngac_taker` ký bằng HMAC-SHA256 dùng `SESSION_SECRET`.
-
-  - Middleware `TrustedHostMiddleware` giới hạn host hợp lệ; middleware kiểm tra header `Origin` chặn yêu cầu ghi từ nguồn ngoài `ALLOWED_ORIGINS`; lỗi validation tại `/api/v1/auth/*` tự loại bỏ trường `input` để không làm lộ mật khẩu.
-
-- **Phạm vi bảo vệ:** Các cơ chế trên phản ánh đúng hành vi hiện có trong mã nguồn; khi triển khai ra môi trường công khai vẫn cần kết hợp HTTPS, reverse proxy phù hợp, cấu hình `COOKIE_SECURE=true`, `ALLOWED_ORIGINS` chặt chẽ và lịch sao lưu đồng bộ cả PostgreSQL lẫn `DATA_DIR`.
+Nếu triển khai công khai với `AUTH_MODE=multi_user`, cần chạy sau HTTPS và reverse proxy, đặt `COOKIE_SECURE=true`, cấu hình `ALLOWED_ORIGINS` chặt chẽ và sao lưu đồng bộ cả cơ sở dữ liệu lẫn `DATA_DIR`.

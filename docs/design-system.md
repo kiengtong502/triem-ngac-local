@@ -1,11 +1,8 @@
 # Hệ thống giao diện
 
-Giao diện **Triếm Ngặc** áp dụng ngôn ngữ thiết kế phẳng, rõ tương phản và không dùng bóng đổ trang trí (`--shadow: none`):
+Giao diện Triếm Ngặc đi theo phong cách phẳng, độ tương phản rõ và không dùng bóng đổ trang trí (`--shadow: none`). Chủ đề sáng (Đá phiến & Cobalt) dùng nền xám dịu (`#F8FAFC`), bề mặt trắng (`#FFFFFF`), chữ `#0F172A` và màu nhấn xanh Cobalt (`#1D4ED8`). Chủ đề tối (Đen trung tính) dùng nền `#0B0B0C`, bề mặt than `#141415` và `#1D1D1F` không pha ánh xanh, chữ `#F5F5F5` cùng màu nhấn `#2563EB`.
 
-- **Chủ đề Sáng (Light Mode) — Đá phiến & Cobalt:** Nền xám đá dịu (`#F8FAFC`), bề mặt trắng (`#FFFFFF`), chữ mực đậm (`#0F172A`) và xanh Cobalt (`#1D4ED8`) làm màu nhấn chính.
-- **Chủ đề Tối (Dark Mode) — Đen trung tính:** Nền đen trung tính (`#0B0B0C`), bề mặt than (`#141415`, `#1D1D1F`) không pha ánh xanh, chữ sáng (`#F5F5F5`) và điểm nhấn Cobalt sáng (`#2563EB`).
-
-Toàn bộ design tokens nằm tại `frontend/src/styles/tokens.css`, quy tắc bố cục và thành phần nằm tại `frontend/src/styles.css`. Xem thêm cách tổ chức khung layout theo route tại [Kiến trúc hệ thống](architecture.md).
+Design tokens đặt trong `frontend/src/styles/tokens.css`, quy tắc bố cục và thành phần nằm trong `frontend/src/styles.css`. Cách phân khung layout theo route xem tại [Kiến trúc hệ thống](architecture.md).
 
 ## 1. Bảng màu hiện hành
 
@@ -28,61 +25,55 @@ Toàn bộ design tokens nằm tại `frontend/src/styles/tokens.css`, quy tắc
 | Lỗi / Nguy hiểm (chữ / nền) | `--danger` / `--danger-soft` | `#DC2626` / `#FEE2E2`    | `#F87171` / `rgba(248, 113, 113, 0.14)` |
 | Lớp phủ hộp thoại           | `--backdrop`                 | `rgba(15, 23, 42, 0.45)` | `rgba(0, 0, 0, 0.65)`                   |
 
-- `--paper` giữ giá trị `#FFFFFF` ở cả hai chủ đề để hiển thị vùng giấy và trang PDF gốc trung thực.
-- Các token alias tương thích trong `tokens.css` (`--bg-canvas`, `--bg-surface`, `--accent`, `--ok-fg`, `--err`, `--radius-sm`, v.v.) ánh xạ trực tiếp về bộ token chính ở trên.
+Token `--paper` giữ `#FFFFFF` ở cả hai chủ đề để vùng giấy và trang PDF gốc không bị lệch màu. Các alias tương thích trong `tokens.css` (`--bg-canvas`, `--bg-surface`, `--accent`, `--ok-fg`, `--err`, `--radius-sm`, ...) ánh xạ trực tiếp về bộ token chính trên.
 
 ## 2. Kiểu chữ, biểu tượng, bo góc và chuyển động
 
-- **Kiểu chữ:** Toàn bộ giao diện dùng **Be Vietnam Pro** (trọng lượng `400`, `500`, `600`, `700` tải từ Google Fonts trong `frontend/index.html`), dự phòng `system-ui, -apple-system, sans-serif`. `--font-mono` kế thừa `--font-sans` để giữ đồng nhất thị giác.
-- **Công thức toán học:** Kết xuất bằng **KaTeX**, hiển thị nhất quán theo màu chữ hiện hành ở cả Light và Dark Mode.
-- **Biểu tượng và thương hiệu:**
-  - Dùng bộ **Lucide React** (kích thước thường `18px`–`21px`, `strokeWidth` từ `1.6` đến `1.75`). Mọi nút chỉ có biểu tượng đều bắt buộc có nhãn truy cập (`aria-label`).
-  - Logo (`BrandMark` và `frontend/public/favicon.svg`) là biểu tượng trang đề kết hợp dấu chọn màu trắng trên nền bo góc xanh Cobalt `#1D4ED8`; `Brand` ghép biểu tượng cùng chữ **TRIẾM NGẶC**.
-- **Bo góc (Border Radius):**
-  - `--r-sm`: `8px` (nút gọn, trường nhập, thẻ nhỏ).
-  - `--r-md`: `14px` (thẻ nội dung, popover, hộp thông báo).
-  - `--r-lg`: `18px` (khung rail, panel lớn, hộp thoại).
-  - `--r-pill`: `999px` (badge, pill, bong bóng điều hướng).
-- **Nhịp khoảng cách và kích thước chạm:** Thang cơ bản `--space-1` đến `--space-8` tương ứng `4, 8, 12, 16, 20, 24, 32px`; vùng chạm tối thiểu `--touch: 44px`; chiều cao topbar tham chiếu `--topbar-height: 56px`.
-- **Chuyển động:** Sử dụng `--ease: cubic-bezier(0.22, 1, 0.36, 1)` và `--ux-ease: cubic-bezier(0.2, 0.8, 0.2, 1)` với thời lượng ngắn (`--control-time: 160ms`, `--menu-time: 180ms`, `--shell-time: 240ms`). Toàn bộ hiệu ứng tôn trọng `prefers-reduced-motion: reduce`.
+Giao diện dùng Be Vietnam Pro đóng gói ngoại tuyến qua `@fontsource/be-vietnam-pro` (trọng lượng `400`, `500`, `600`, `700`), dự phòng `system-ui, -apple-system, sans-serif`. `--font-mono` kế thừa `--font-sans`. Chữ phụ và meta dùng cỡ `13px`, tiêu đề câu `.q-num` giữ `15px`. Công thức toán học hiển thị bằng KaTeX theo màu chữ hiện hành ở cả hai chủ đề.
+
+Biểu tượng lấy từ Lucide React (thường `18px` đến `21px`, `strokeWidth` từ `1.6` đến `1.75`); nút chỉ có icon đều đi kèm `aria-label`. Logo (`BrandMark` và `frontend/public/favicon.svg`) là biểu tượng trang đề kèm dấu chọn trắng trên nền xanh Cobalt `#1D4ED8`, ghép cùng chữ TRIẾM NGẶC trong `Brand`.
+
+Bo góc dùng bốn mức: `--r-sm` (`8px` cho nút gọn, thẻ nhỏ), `--r-md` (`14px` cho thẻ nội dung, popover, hộp thông báo), `--r-lg` (`18px` cho rail, panel lớn, hộp thoại) và `--r-pill` (`999px` cho badge, pill).
+
+Các thành phần chính được chuẩn hóa kích thước:
+
+- Control chính (`.btn`, `.input`, `.select`, `.search-box`) cao `44px`, bo góc `14px`.
+- Thanh tab `.bank-tabs` và `.step-tabs` dùng kiểu segmented control (`15px`, bo góc đồng tâm `10px`).
+- Luồng nhập tài liệu dùng stepper vòng tròn 1, 2, 3 có nối bước và dấu tick (`ImportSteps.tsx`).
+- Dải `.metric-strip` ở `MyAttempts`, `AttemptResult` và `ExamAnalytics` căn giữa 2 dòng, chiều cao đều khoảng `98px`.
+
+Chuyển động dùng `--ease: cubic-bezier(0.22, 1, 0.36, 1)` và `--ux-ease: cubic-bezier(0.2, 0.8, 0.2, 1)` với thời lượng ngắn (`--control-time: 160ms`, `--menu-time: 180ms`, `--shell-time: 240ms`), tôn trọng `prefers-reduced-motion: reduce`.
 
 ## 3. Khung điều hướng và bố cục đáp ứng
 
-Khung ứng dụng trong `frontend/src/components/AppShell.tsx` đáp ứng theo 3 chế độ khung (`app`, `compact`, `focus`) và 3 dải kích thước màn hình (`< 768px`, `768px–1040px`, `> 1040px`):
+Khung ứng dụng trong `frontend/src/components/AppShell.tsx` hỗ trợ 3 chế độ (`app`, `compact`, `focus`) trên 3 dải màn hình (`< 768px`, `768px` đến `1040px`, và `> 1040px`).
 
-### Thanh điều hướng trái (Left Rail — từ `768px` trở lên)
+### Thanh điều hướng trái (từ `768px` trở lên)
 
-- Cố định bên trái với chiều rộng mở rộng `--rail: 248px`, có nút thu gọn xuống `--rail: 100px`. Trạng thái thu gọn được lưu trong `localStorage` tại khóa `triem-ngac-rail-collapsed`.
-- Gồm 5 mục chính: **Trang chủ**, **Kho câu hỏi**, **Tạo đề** (mở popover tạo/nhập nhanh), **Nhập tài liệu**, **Lịch sử**, cùng nút **Tài khoản** ở chân rail.
-- Thanh nhấn mục đang chọn (`.rail-highlight`) trượt mượt theo vị trí mục hiện tại hoặc mục mở menu.
+Thanh cố định bên trái rộng `--rail: 248px`, thu gọn được xuống `--rail: 100px` và lưu trạng thái vào `localStorage` (`triem-ngac-rail-collapsed`). Gồm 5 mục chính (Trang chủ, Kho câu hỏi, Tạo đề, Nhập tài liệu, Lịch sử) cùng nút Tài khoản hoặc Dữ liệu & Cài đặt ở chân thanh. Phần nhấn mục đang chọn (`.rail-highlight`) trượt theo vị trí mục hiện hành.
 
-### Thanh điều hướng đáy (Bottom Bar — di động `< 768px`)
+### Thanh điều hướng đáy (di động `< 768px`)
 
-- Thay thế Left Rail trên màn hình nhỏ (`--rail: 0px`), cố định ở đáy màn hình có tính `env(safe-area-inset-bottom)`.
-- Gồm 5 mục: **Trang chủ**, **Kho câu hỏi**, **Tạo đề**, **Lịch sử**, **Tài khoản** kèm bong bóng nổi (`.bottom-bubble`) trượt theo tâm mục đang chọn.
+Thay thế thanh trái trên màn hình nhỏ (`--rail: 0px`), cố định ở đáy có tính `env(safe-area-inset-bottom)`, gồm 5 mục (Trang chủ, Kho câu hỏi, Tạo đề, Lịch sử, Tài khoản) với bong bóng `.bottom-bubble` trượt theo mục đang chọn.
 
-### Context Header thông minh và Breadcrumbs
+### Thanh ngữ cảnh và breadcrumbs
 
-- `#context-header` (`position: sticky; top: 0`) trong `AppShell` và `CompactShell`: tự động ẩn khi cuộn xuống vượt `24px`, hiện lại ngay khi cuộn lên vượt `6px`, khi đổi route, khi mở popover hoặc khi có tiêu điểm bàn phím bên trong.
-- Chứa **Breadcrumbs** tự động rút gọn các bước trung gian thành nút `…` khi màn hình nhỏ hơn `768px` hoặc đường dẫn có từ `4` bước trở lên; bấm `…` sẽ mở rộng và chuyển tiêu điểm vào liên kết trung gian đầu tiên.
-- Bên phải đặt nút chuyển chủ đề (`ThemeToggle`) và nút mở menu tài khoản nhanh.
+`#context-header` (`position: sticky; top: 0`) trong `AppShell` và `CompactShell` tự ẩn khi cuộn xuống quá `24px`, hiện lại khi cuộn lên quá `6px`, khi đổi route, mở popover hoặc có tiêu điểm bàn phím bên trong. Breadcrumbs tự gộp các bước trung gian thành nút `…` khi màn hình nhỏ hơn `768px` hoặc có từ `4` bước trở lên; bấm `…` sẽ mở rộng và chuyển tiêu điểm vào liên kết trung gian đầu tiên. Bên phải là `ThemeToggle` và nút mở menu tài khoản nhanh.
 
-### Popover menu, Chế độ tập trung và Footer
+### Popover menu, chế độ tập trung và footer
 
-- Menu **Tạo đề** và **Tài khoản** hiển thị dạng popover nổi định vị theo nút kích hoạt (rail, header hoặc bottom bar), có thanh highlight di chuyển theo con trỏ/focus và hỗ trợ đầy đủ phím `ArrowUp`, `ArrowDown`, `Home`, `End`, `Escape`, `Tab`.
-- **CompactShell / StandaloneLayout:** Dùng cho `/login`, `/register`, `/s/:token`, `/attempts/:attemptId/result`; ẩn Left Rail và Bottom Bar, hiển thị thương hiệu ngay trong Context Header.
-- **FocusShell / FocusLayout:** Dùng cho màn làm bài `/attempts/:attemptId`; ẩn toàn bộ điều hướng website, chỉ giữ thanh nhiệm vụ `#header-task`, dải thao tác `#focus-actions` và nút chuyển chủ đề.
-- **Chiều rộng nội dung:** Giới hạn khung chung `--shell-max: min(1600px, 100%)`; trang biểu mẫu gọn dùng `.page-narrow` (`max-width: 760px`). Footer chỉ xuất hiện ở trang chủ `/`.
+Menu Tạo đề và Tài khoản (hoặc Dữ liệu & Cài đặt) hiển thị dạng popover nổi định vị theo nút kích hoạt, hỗ trợ di chuyển bằng phím `ArrowUp`, `ArrowDown`, `Home`, `End`, `Escape`, `Tab`.
+
+`CompactShell` / `StandaloneLayout` dùng cho `/login`, `/register`, `/s/:token` và `/attempts/:attemptId/result` (ẩn thanh điều hướng, đặt thương hiệu trong header). `FocusShell` / `FocusLayout` dùng cho `/attempts/:attemptId` (chỉ giữ `#header-task`, `#focus-actions` và `ThemeToggle`). Chiều rộng khung chung giới hạn ở `--shell-max: min(1600px, 100%)`, trang biểu mẫu gọn dùng `.page-narrow` (`max-width: 760px`), và footer chỉ xuất hiện ở trang chủ `/`.
 
 ## 4. Phản hồi trạng thái và trải nghiệm ảnh
 
-- **Trình biên tập ảnh:** Nút thêm ảnh hiển thị theo từng vùng (đề bài hoặc từng lựa chọn); ảnh đã lưu hiện thumbnail giữ đúng tỷ lệ kèm số lượng và vùng mở rộng chỉnh sửa. Khi tải ảnh mới hoặc thiếu mô tả thay thế (`alt`), vùng nhập mô tả/báo lỗi tự mở để xử lý trước khi lưu.
-- **Ảnh trong bài làm và Dark Mode:** Ảnh không bị đảo màu trong chủ đề tối, hỗ trợ bấm phóng to xem chi tiết và nút thử tải lại khi lỗi mạng.
-- **Kết nối và lỗi:** Không hiển thị banner trạng thái kết nối thành công thường trực. `HealthGate` chỉ áp dụng cho các route cần API (trang chủ `/` không bị chặn) và hiển thị thông báo kèm nút **Thử lại** khi mất kết nối.
+Trình biên tập ảnh dùng bố cục 2 cột ngang; `alt` có thể để trống vì nhãn mặc định sẽ được điền lúc lưu và ẩn khỏi `<figcaption>`. Hộp thoại phóng to ảnh `ImageLightboxModal` dùng nền tối phủ toàn màn hình, đặt mô tả ở góc trên trái, nút Vừa khung và đóng ở góc trên phải, cụm `− % +` ở đáy (zoom 50% đến 400%, nhấp đúp, `Ctrl/Cmd+wheel`, phím `+`, `-`, `0`). Ảnh không bị đảo màu ở chủ đề tối.
 
-## 5. Chuyển chủ đề và Khả năng tiếp cận
+Ứng dụng không treo banner báo kết nối thành công thường trực. `HealthGate` chỉ bọc các route gọi API (trang chủ `/` không bị chặn) và hiện nút Thử lại khi mất kết nối.
 
-- Lựa chọn Sáng/Tối lưu trong `localStorage` tại khóa `triem-ngac-theme`; nếu chưa có lựa chọn, hệ thống lấy theo `prefers-color-scheme`.
-- Đoạn script khởi tạo trong `frontend/index.html` gán `data-theme` cho `<html>` trước khi React render để hạn chế chớp sáng/tối lúc tải trang. Khi trình duyệt chặn `localStorage`, ứng dụng tự dùng chủ đề mặc định mà không lỗi.
-- `ThemeToggle` đồng bộ trạng thái giữa các nút chuyển chủ đề qua sự kiện tùy biến `triem-ngac-theme-changed` và tôn trọng `prefers-reduced-motion`.
-- Mọi màn hình có liên kết bỏ qua điều hướng (`Đến nội dung chính` trỏ tới `#noi-dung`), trạng thái `aria-current="page"`, `aria-expanded`, `aria-haspopup`, quản lý tiêu điểm trong hộp thoại (`useModalFocus.ts`) và viền tiêu điểm bàn phím rõ ràng qua `:focus-visible`.
+## 5. Chuyển chủ đề và khả năng tiếp cận
+
+Chủ đề Sáng/Tối lưu trong `localStorage` tại `triem-ngac-theme`; nếu chưa có thì lấy theo `prefers-color-scheme`. Script khởi tạo trong `frontend/index.html` gán `data-theme` cho `<html>` trước khi React render để hạn chế chớp màn hình lúc tải trang, và vẫn chạy bình thường khi trình duyệt chặn `localStorage`. `ThemeToggle` đồng bộ qua sự kiện `triem-ngac-theme-changed`.
+
+Các màn hình đều có liên kết bỏ qua điều hướng (`Đến nội dung chính` trỏ tới `#noi-dung`), thuộc tính `aria-current="page"`, `aria-expanded`, `aria-haspopup`, bẫy tiêu điểm cho hộp thoại (`useModalFocus.ts`) và viền `:focus-visible`.

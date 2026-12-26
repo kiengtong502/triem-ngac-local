@@ -1,14 +1,10 @@
 # Quy ước định dạng tệp nhập liệu
 
-Tài liệu này mô tả chính xác các định dạng tệp, cấu trúc văn bản, dấu hiệu đáp án, công thức toán học và hình ảnh mà bộ nhập liệu của **Triếm Ngặc** (`backend/app/imports/`) hỗ trợ. Bạn có thể dùng tài liệu này làm chuẩn khi soạn đề trước khi tải lên hoặc khi viết test cho bộ phân tích (parser).
+Bộ nhập liệu (`backend/app/imports/`) hỗ trợ các định dạng tệp, cấu trúc văn bản, dấu hiệu đáp án, công thức toán học và hình ảnh dưới đây. Bạn có thể dựa vào các quy ước này khi soạn đề hoặc viết test cho parser.
 
 ## 1. Định dạng tệp, vai trò và giới hạn
 
-Mỗi tệp tải lên qua `/import` mang một trong hai vai trò:
-
-- **Tài liệu câu hỏi (`questions`):** Chứa chương, câu hỏi, lựa chọn, lời giải, hình ảnh và (tùy chọn) bảng đáp án ở cuối tài liệu.
-
-- **Khóa đáp án (`answer_key`):** Chỉ trích xuất danh sách đáp án và hình ảnh chờ rà (nếu có) để đối chiếu và ghép vào kho câu hỏi sẵn có; không tạo câu hỏi mới.
+Mỗi tệp tải lên qua `/import` mang vai trò Tài liệu câu hỏi (`questions`: chứa chương, câu hỏi, lựa chọn, lời giải, hình ảnh và tùy chọn bảng đáp án cuối tệp) hoặc Khóa đáp án (`answer_key`: chỉ trích xuất đáp án và ảnh chờ rà để ghép vào kho sẵn có, không tạo câu hỏi mới).
 
 | Hạng mục                              | Quy định hiện hành                                                                                                                |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -22,7 +18,7 @@ Mỗi tệp tải lên qua `/import` mang một trong hai vai trò:
 
 ## 2. Quy ước cấu trúc văn bản
 
-Bộ phân tích (`backend/app/imports/parser.py`) hoạt động theo máy trạng thái dựa trên cấu trúc dòng/khối văn bản, không suy đoán kiến thức môn học.
+Bộ phân tích (`backend/app/imports/parser.py`) chạy theo máy trạng thái dựa trên cấu trúc dòng và khối văn bản, không suy đoán nội dung chuyên môn.
 
 | Thành phần            | Mẫu nhận diện chuẩn                                                                              | Ví dụ hợp lệ                                                        |
 | --------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
@@ -34,73 +30,51 @@ Bộ phân tích (`backend/app/imports/parser.py`) hoạt động theo máy tr�
 | Tiêu đề bảng đáp án   | `Đáp án`, `Bảng đáp án`, `Đáp án đúng` (có thể kèm tên `Chương`/`Phần`)                          | `Bảng đáp án`, `Đáp án Chương 2:`                                   |
 | Cặp đáp án trong bảng | `(Câu)? <số> [.:)-]? <chữ cái>`                                                                  | `1. A`, `Câu 2: B`, `3-C`, `4) D`                                   |
 
-### Lưu ý khi soạn câu hỏi để parser tách sạch nhất
+Để parser tách chính xác, nên giữ thống nhất một kiểu đánh số câu (như `Câu 1.`, `Câu 2.`) và một kiểu nhãn lựa chọn (`A.`, `B.`, `C.`, `D.`) trong cùng tài liệu. Lựa chọn có thể đặt mỗi lựa chọn một dòng hoặc nhiều lựa chọn trên cùng dòng. Với tệp DOCX câu hỏi có Bảng đáp án ở cuối, worker tự đối chiếu và điền đáp án ngay trong lượt nhập. Số câu gốc trong tài liệu lưu vào `source_number` để đối chiếu khi ghép đáp án, tách riêng khỏi thứ tự hiện hành trong kho (`bank_position`).
 
-- Nên giữ thống nhất một kiểu đánh số câu (ví dụ `Câu 1.`, `Câu 2.`) và một kiểu nhãn lựa chọn (`A.`, `B.`, `C.`, `D.`) trong cùng một tài liệu.
+## 3. Nhận diện đáp án đúng
 
-- Các lựa chọn có thể nằm mỗi lựa chọn một dòng hoặc nhiều lựa chọn trên cùng một dòng; bộ phân tích tự động nhận diện cả hai cách trình bày.
+Với mỗi câu hỏi, `backend/app/imports/answers.py` gom bằng chứng theo hai nguồn:
 
-- Với tệp **DOCX** tải lên theo vai trò `questions`, nếu cuối tài liệu có phần **Bảng đáp án**, worker sẽ tự động đối chiếu và ghép đáp án vào các câu hỏi ngay trong lượt nhập mà không cần tải thêm tệp đáp án riêng.
+1. Bằng chứng tường minh (`explicit_answer`): xuất hiện cụm `Đáp án: X`, `Đáp án đúng: X` hoặc `Đáp án là (X)` trong đề bài, lựa chọn hoặc lời giải. Đoạn chữ này bị loại khỏi nội dung hiển thị sạch và lưu vào `answer_evidence`.
+2. Bằng chứng định dạng trực quan (với DOCX và PDF): lựa chọn có ký tự chữ/số vừa in đậm vừa gạch chân (`bold_underline_answer`), màu chữ khác biệt ngoài nhóm đen/xám trung tính (`color_answer`), hoặc màu nền tô sáng khác với các lựa chọn còn lại (`highlight_answer`).
 
-- Số câu gốc trong tài liệu được lưu vào `source_number` để đối chiếu khi ghép khóa đáp án, tách biệt với thứ tự hiện hành trong kho (`bank_position`).
+Nguyên tắc chống nhận nhầm:
 
-## 3. Cách hệ thống nhận diện đáp án đúng
-
-Với mỗi câu hỏi, bộ phân tích (`backend/app/imports/answers.py`) tổng hợp bằng chứng theo hai nhóm:
-
-1. **Bằng chứng tường minh (`explicit_answer`):**
-   - Xuất hiện cụm `Đáp án: X`, `Đáp án đúng: X` hoặc `Đáp án là (X)` trong đề bài, lựa chọn hoặc lời giải.
-
-   - Hệ thống tự động loại bỏ đoạn chữ chỉ đáp án này khỏi nội dung hiển thị sạch và lưu bằng chứng vào `answer_evidence`.
-
-2. **Bằng chứng định dạng trực quan (áp dụng với DOCX và PDF):**
-   - **Đậm kết hợp gạch chân (`bold_underline_answer`):** Lựa chọn có ký tự chữ/số vừa in đậm vừa gạch chân.
-
-   - **Màu chữ nổi bật (`color_answer`):** Lựa chọn có màu chữ khác biệt (không tính các tông đen/xám tối trung tính) so với mặt bằng chung của các lựa chọn còn lại.
-
-   - **Tô nền / highlight (`highlight_answer`):** Lựa chọn có màu nền đánh dấu khác biệt so với các lựa chọn còn lại.
-
-**Nguyên tắc chống nhận nhầm:**
-
-- Nếu **tất cả** các lựa chọn trong câu đều cùng một định dạng (ví dụ cả 4 lựa chọn đều in đậm hoặc cùng màu xanh), tín hiệu đó bị bỏ qua.
-
-- Nếu chỉ có **đúng 1 ứng viên** duy nhất → tự động chọn làm `correct_choice_id`.
-
-- Nếu **không có bằng chứng** → gắn cảnh báo `missing_answer` để người tạo rà soát.
-
-- Nếu có **từ 2 ứng viên mâu thuẫn** hoặc đáp án trỏ tới nhãn không tồn tại → gắn cảnh báo `answer_conflict` và để trống đáp án chờ người dùng quyết định.
+- Nếu cả 4 lựa chọn đều dùng chung một định dạng (ví dụ tất cả đều in đậm hoặc cùng màu xanh), tín hiệu đó bị bỏ qua.
+- Nếu chỉ có đúng 1 ứng viên duy nhất, hệ thống tự gán làm `correct_choice_id`.
+- Nếu không có bằng chứng, câu hỏi mang cảnh báo `missing_answer`.
+- Nếu có từ 2 ứng viên mâu thuẫn hoặc trỏ tới nhãn không tồn tại, hệ thống gắn cảnh báo `answer_conflict` và để trống đáp án chờ người dùng chọn.
 
 ## 4. Công thức toán học (Word OMML và LaTeX)
 
-- **Từ tệp Word (`.docx`):** Các công thức soạn bằng **Word Equation (OMML)** được bộ đọc (`backend/app/imports/readers/omml.py`) tự động chuyển đổi sang chuỗi LaTeX tương thích KaTeX, bao gồm cả trường hợp công thức dính sát nhãn lựa chọn (ví dụ `A.` đứng liền ngay trước biểu thức OMML).
+Trong tệp `.docx`, công thức Word Equation (OMML) được `backend/app/imports/readers/omml.py` chuyển sang chuỗi LaTeX tương thích KaTeX, kể cả khi công thức đứng sát ngay sau nhãn lựa chọn như `A.`.
 
-- **Trong Markdown (`.md`), TXT (`.txt`) hoặc PDF:** Có thể viết trực tiếp cú pháp LaTeX để giao diện kết xuất bằng **KaTeX** (`frontend/src/features/library/mathParser.ts`):
-  - Công thức cùng dòng (inline): `$x^2 + y^2 = r^2$` hoặc `\(x^2 + y^2 = r^2\)`
+Trong `.md`, `.txt` hoặc PDF, có thể viết trực tiếp LaTeX để `frontend/src/features/library/mathParser.ts` kết xuất bằng KaTeX:
 
-  - Công thức khối riêng (display): `$$\int_0^1 x^2\,dx = \frac{1}{3}$$` hoặc `\[\int_0^1 x^2\,dx = \frac{1}{3}\]`
+- Công thức cùng dòng: `$x^2 + y^2 = r^2$` hoặc `\(x^2 + y^2 = r^2\)`
+- Công thức khối riêng: `$$\int_0^1 x^2\,dx = \frac{1}{3}$$` hoặc `\[\int_0^1 x^2\,dx = \frac{1}{3}\]`
 
-- Bộ phân tích bảo vệ các vùng `$...$` và `$$...$$` khi tách lựa chọn để không cắt nhầm các ký tự `A.`/`B.` xuất hiện bên trong công thức toán học.
+Parser bảo vệ các vùng `$...$` và `$$...$$` khi tách lựa chọn để không cắt nhầm các ký tự `A.` hay `B.` nằm bên trong công thức.
 
 ## 5. Hình ảnh trong tài liệu (DOCX và PDF)
 
-Khi nhập tệp DOCX hoặc PDF có lớp văn bản, hệ thống trích xuất ảnh raster và (với PDF) các vùng đồ họa vector tách được ở độ phân giải `150 DPI`, chuẩn hóa xoay theo EXIF, loại bỏ metadata và lưu dưới dạng PNG.
+Khi nhập DOCX hoặc PDF có lớp văn bản, hệ thống trích ảnh raster và (với PDF) các vùng đồ họa vector tách được ở độ phân giải `150 DPI`, xoay theo EXIF, bỏ metadata và lưu thành PNG.
 
-- **Tự động gắn ảnh có độ tin cậy cao:** Các ảnh có liên kết rõ ràng theo vị trí được gắn trực tiếp vào câu hỏi hoặc lựa chọn tương ứng:
-  - `inline_stem`: Ảnh nội tuyến nằm trong phần đề bài của câu.
+Các ảnh có vị trí rõ ràng được tự gắn trực tiếp vào câu hỏi hoặc lựa chọn:
 
-  - `choice_anchor` / `table_cell`: Ảnh gắn ngay sau nhãn lựa chọn hoặc nằm trong ô bảng tương ứng với lựa chọn.
+- `inline_stem`: ảnh nội tuyến trong phần đề bài.
+- `choice_anchor` và `table_cell`: ảnh đứng ngay sau nhãn lựa chọn hoặc nằm trong ô bảng của lựa chọn.
+- `shared_context`: ảnh dùng chung khi đề có cụm kiểu "dùng chung ... Câu X, Câu Y".
+- `page_continuation`: ảnh tiếp nối trang thuộc đúng câu hỏi trên PDF.
 
-  - `shared_context`: Ảnh dùng chung khi đề bài có cụm kiểu _"dùng chung ... Câu X, Câu Y"_.
+Bộ liên kết ảnh nhận diện tổng quát các nhãn chú thích gần hình (`Hình 1`, `Biển M`, `Mạch A`, `Mẫu 2`, `Thí nghiệm I`, ...) để gắn xuống `<figcaption>` và tách chữ chú thích khỏi thân câu hỏi. Các vùng công thức toán trong khối lời giải (`explanation_math`) được giữ riêng để không gán nhầm vào đề bài hay lựa chọn.
 
-  - `page_continuation`: Ảnh tiếp nối trang thuộc đúng câu hỏi trên PDF.
+Ảnh nổi (floating), ảnh trong textbox DOCX, ảnh đầu/chân trang hoặc vùng hình PDF chưa đủ căn cứ sẽ vào khay Ảnh từ tài liệu để người dùng tự gán đích (một ảnh gắn được cho nhiều câu/lựa chọn) hoặc kéo cắt vùng trực tiếp trên trang PDF. Bản xem sạch chỉ lọc dấu hiệu đáp án ở tầng chữ và định dạng; nếu bản thân pixel ảnh gốc đã có dấu khoanh tròn đáp án thì cần kiểm tra và thay ảnh thủ công.
 
-- **Đưa vào khay rà soát (`Ảnh từ tài liệu`):** Ảnh nổi (floating), ảnh trong textbox DOCX, ảnh trang trí đầu/chân trang (`header`/`footer`) hoặc vùng hình PDF chưa đủ căn cứ chắc chắn sẽ nằm trong khay chờ để người dùng chọn đích thủ công (có thể gắn một ảnh cho nhiều câu/lựa chọn) hoặc kéo cắt vùng trực tiếp trên trang PDF.
+## 6. Ví dụ mẫu (Markdown / TXT)
 
-- **Lưu ý về bản xem sạch:** Bản xem sạch chỉ loại bỏ dấu hiệu đáp án ở tầng văn bản/định dạng; nếu hình ảnh gốc có sẵn dấu khoanh tròn hoặc gạch chân đáp án ngay trên pixel, người tạo cần tự kiểm tra và thay ảnh nếu cần.
-
-## 6. Ví dụ mẫu chuẩn (Markdown / TXT)
-
-Bạn có thể lưu đoạn sau thành tệp `.md` hoặc `.txt` (UTF-8) để kiểm thử nhanh luồng nhập liệu:
+Lưu đoạn dưới đây thành tệp `.md` hoặc `.txt` (UTF-8) để thử nhanh luồng nhập liệu:
 
 ```
 Chương 1: Kiến thức nền tảng
@@ -122,5 +96,4 @@ D. ARP
 Bảng đáp án Chương 1
 1. B
 2. C
-
 ```

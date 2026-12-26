@@ -1,8 +1,8 @@
 # Tài liệu API (REST `/api/v1`)
 
-Toàn bộ API của **Triếm Ngặc** được xây dựng bằng FastAPI dưới tiền tố `/api/v1`, giao tiếp bằng JSON (trừ endpoint tải tệp `multipart/form-data` và trả ảnh nhị phân `image/png`). Khi chạy cục bộ ở cổng `8000`, có thể mở Swagger UI tương tác tại `http://127.0.0.1:8000/docs` hoặc schema gốc tại `/openapi.json`.
+API của Triếm Ngặc xây dựng trên FastAPI dưới tiền tố `/api/v1`, giao tiếp bằng JSON (ngoại trừ các endpoint tải tệp `multipart/form-data` và trả ảnh nhị phân `image/png`). Khi chạy cục bộ ở cổng `8100` (`start.bat`), bạn có thể mở Swagger UI tại `http://127.0.0.1:8100/docs` hoặc xem schema gốc tại `/openapi.json`.
 
-Kiểu TypeScript trên frontend (`frontend/src/api/types.ts`) được sinh tự động từ OpenAPI:
+Kiểu TypeScript trên frontend (`frontend/src/api/types.ts`) sinh tự động từ OpenAPI:
 
 ```
 cd backend && .venv/bin/python -m app.export_openapi
@@ -10,26 +10,26 @@ cd ../frontend && npm run api:types
 
 ```
 
-## 1. Xác thực, Cookie và Bảo vệ yêu cầu
+## 1. Xác thực, cookie và bảo vệ yêu cầu
 
 | Cơ chế                 | Chi tiết                                                                                                                                                           |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Cookie phiên tài khoản | Tên `triem_ngac_session` (`HttpOnly`, `Secure` theo `COOKIE_SECURE`). Cơ sở dữ liệu chỉ lưu hash SHA-256 của token cùng hạn `SESSION_TTL_DAYS` (mặc định 14 ngày). |
-| Cookie khách làm bài   | Tên `triem_ngac_taker`, định dạng `<uuid>.<hmac-sha256>` ký bằng `SESSION_SECRET`, dùng để nhận diện người làm ở chế độ chia sẻ **Nhập tên** hoặc **Ẩn danh**.     |
-| Kiểm tra Origin        | Mọi yêu cầu ghi có header `Origin` đều được kiểm tra với `ALLOWED_ORIGINS`; sai nguồn trả về `403` (`code: "invalid_origin"`).                                     |
+| Cookie khách làm bài   | Tên `triem_ngac_taker`, định dạng `<uuid>.<hmac-sha256>` ký bằng `SESSION_SECRET`, dùng để nhận diện người làm ở chế độ chia sẻ Nhập tên hoặc Ẩn danh.             |
+| Kiểm tra Origin        | Mọi yêu cầu ghi có header `Origin` đều đối chiếu với `ALLOWED_ORIGINS`; sai nguồn trả về `403` (`code: "invalid_origin"`).                                         |
 | Kiểm tra Host          | `TrustedHostMiddleware` chỉ cho phép `localhost`, `127.0.0.1` (và `testserver` khi chạy test).                                                                     |
 
-Ký hiệu quyền trong các bảng dưới đây:
+Ở chế độ mặc định `AUTH_MODE=local` (một người dùng offline), backend tự gắn tài khoản cục bộ nên các route đánh dấu "Đăng nhập" không đòi người dùng phải qua `/login`. Khi chuyển sang `AUTH_MODE=multi_user`, cơ chế cookie phiên ở bảng trên được áp dụng.
 
-- **Công khai:** Không yêu cầu đăng nhập.
+Quy ước cột Quyền trong các bảng endpoint:
 
-- **Đăng nhập:** Yêu cầu phiên `triem_ngac_session` hợp lệ; các endpoint quản lý tài nguyên kiểm tra thêm quyền chủ sở hữu (`owner_id`).
-
-- **Người dùng / Khách:** Chấp nhận phiên tài khoản hoặc cookie khách `triem_ngac_taker` theo chế độ truy cập của đề/lượt làm.
+- Công khai: không cần đăng nhập.
+- Đăng nhập: cần phiên `triem_ngac_session` hợp lệ (ở `multi_user`), và các endpoint quản lý kiểm tra thêm `owner_id`.
+- Người dùng / Khách: chấp nhận phiên tài khoản hoặc cookie khách `triem_ngac_taker` tùy chế độ truy cập của đề.
 
 ## 2. Cấu trúc phản hồi lỗi chuẩn
 
-Mọi lỗi nghiệp vụ, xác thực và lỗi hệ thống được chuẩn hóa theo `ErrorResponse`:
+Mọi lỗi nghiệp vụ, xác thực và hệ thống đều trả theo `ErrorResponse`:
 
 ```
 {
@@ -48,17 +48,19 @@ Mọi lỗi nghiệp vụ, xác thực và lỗi hệ thống được chuẩn h
 | `409`   | Xung đột `revision` (dữ liệu đã thay đổi ở nơi khác) hoặc xung đột trạng thái nghiệp vụ                                        |
 | `413`   | Tệp hoặc ảnh vượt giới hạn dung lượng (`upload_too_large`)                                                                     |
 | `422`   | Lỗi dữ liệu đầu vào (`validation_error`); riêng `/api/v1/auth/*` tự loại bỏ trường `input` khỏi `details` để tránh lộ mật khẩu |
-| `503`   | Không kết nối được PostgreSQL (`database_unavailable`)                                                                         |
+| `503`   | Không kết nối được cơ sở dữ liệu (`database_unavailable`)                                                                      |
 
-## 3. Danh mục Endpoints
+## 3. Danh mục endpoints
 
-### 3.1. Sức khỏe hệ thống (1 endpoint)
+### 3.1. Sức khỏe và hệ thống cục bộ (3 endpoints)
 
-| Phương thức | Đường dẫn        | Mã    | Quyền     | Mô tả                                                      |
-| ----------- | ---------------- | ----- | --------- | ---------------------------------------------------------- |
-| `GET`       | `/api/v1/health` | `200` | Công khai | Kiểm tra trạng thái API và kết nối PostgreSQL (`SELECT 1`) |
+| Phương thức | Đường dẫn                | Mã    | Quyền     | Mô tả                                                                            |
+| ----------- | ------------------------ | ----- | --------- | -------------------------------------------------------------------------------- |
+| `GET`       | `/api/v1/health`         | `200` | Công khai | Kiểm tra trạng thái API và kết nối cơ sở dữ liệu (`SELECT 1`)                    |
+| `GET`       | `/api/v1/system/storage` | `200` | Công khai | Trả `auth_mode`, loại/tên/dung lượng file SQLite và số lượng kho, câu hỏi, đề    |
+| `GET`       | `/api/v1/system/backup`  | `200` | Đăng nhập | Tải bản sao lưu nhất quán của SQLite (`sqlite3.backup()`, trả `501` nếu không phải SQLite) |
 
-### 3.2. Xác thực & Tài khoản (`auth`, 4 endpoints)
+### 3.2. Xác thực và tài khoản (`auth`, 4 endpoints)
 
 | Phương thức | Đường dẫn               | Mã    | Quyền     | Mô tả                                                                     |
 | ----------- | ----------------------- | ----- | --------- | ------------------------------------------------------------------------- |
@@ -67,7 +69,7 @@ Mọi lỗi nghiệp vụ, xác thực và lỗi hệ thống được chuẩn h
 | `POST`      | `/api/v1/auth/logout`   | `204` | Công khai | Thu hồi phiên hiện tại và xóa cookie phiên                                |
 | `GET`       | `/api/v1/auth/me`       | `200` | Đăng nhập | Lấy thông tin tài khoản đang đăng nhập                                    |
 
-### 3.3. Kho câu hỏi, Chương và Câu hỏi (`library`, 18 endpoints)
+### 3.3. Kho câu hỏi, chương và câu hỏi (`library`, 18 endpoints)
 
 | Phương thức | Đường dẫn                         | Mã    | Quyền     | Mô tả                                                                       |
 | ----------- | --------------------------------- | ----- | --------- | --------------------------------------------------------------------------- |
@@ -97,7 +99,7 @@ Mọi lỗi nghiệp vụ, xác thực và lỗi hệ thống được chuẩn h
 | `POST`      | `/api/v1/banks/{id}/images` | `201` | Đăng nhập | Tải lên ảnh PNG/JPEG/WebP tĩnh vào kho, chuẩn hóa thành PNG     |
 | `GET`       | `/api/v1/images/{id}`       | `200` | Đăng nhập | Đọc tệp ảnh của chủ kho (`image/png`, có kiểm tra quyền sở hữu) |
 
-### 3.5. Nhập tài liệu, Nguồn và Ghép đáp án (`imports`, 11 endpoints)
+### 3.5. Nhập tài liệu, nguồn và ghép đáp án (`imports`, 11 endpoints)
 
 | Phương thức | Đường dẫn                                    | Mã    | Quyền     | Mô tả                                                                     |
 | ----------- | -------------------------------------------- | ----- | --------- | ------------------------------------------------------------------------- |
@@ -133,7 +135,7 @@ Mọi lỗi nghiệp vụ, xác thực và lỗi hệ thống được chuẩn h
 | `POST`      | `/api/v1/exams/{id}/validate`   | `200` | Đăng nhập | Kiểm tra tính hợp lệ của cấu hình đề trước khi công bố                                       |
 | `POST`      | `/api/v1/exams/{id}/publish`    | `200` | Đăng nhập | Công bố phiên bản đề bất biến (`exam_versions`)                                              |
 
-### 3.8. Chia sẻ và Lịch sử cá nhân (`sharing`, 6 endpoints)
+### 3.8. Chia sẻ và lịch sử cá nhân (`sharing`, 6 endpoints)
 
 | Phương thức | Đường dẫn                         | Mã    | Quyền              | Mô tả                                                                          |
 | ----------- | --------------------------------- | ----- | ------------------ | ------------------------------------------------------------------------------ |
@@ -144,7 +146,7 @@ Mọi lỗi nghiệp vụ, xác thực và lỗi hệ thống được chuẩn h
 | `POST`      | `/api/v1/shared/{token}/attempts` | `200` | Người dùng / Khách | Bắt đầu hoặc tiếp tục lượt làm từ liên kết chia sẻ                             |
 | `GET`       | `/api/v1/my/attempts`             | `200` | Đăng nhập          | Xem lịch sử các lượt làm bài cá nhân của tài khoản đang đăng nhập              |
 
-### 3.9. Lượt làm bài và Làm lại câu sai (`attempts`, 11 endpoints)
+### 3.9. Lượt làm bài và làm lại câu sai (`attempts`, 11 endpoints)
 
 | Phương thức | Đường dẫn                                                 | Mã    | Quyền              | Mô tả                                                                                      |
 | ----------- | --------------------------------------------------------- | ----- | ------------------ | ------------------------------------------------------------------------------------------ |

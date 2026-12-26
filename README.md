@@ -1,49 +1,83 @@
 # Triếm Ngặc
 
-**Triếm Ngặc** là ứng dụng web quản lý ngân hàng câu hỏi trắc nghiệm, nhập đề từ tài liệu (`PDF`, `DOCX`, `TXT`), rà soát câu hỏi kèm công thức toán học và hình ảnh, tạo đề thi và luyện tập trực tiếp trên máy tính Windows.
+Triếm Ngặc là ứng dụng web chạy cục bộ trên Windows để quản lý ngân hàng câu hỏi trắc nghiệm, nhập đề từ PDF, DOCX, Markdown và TXT, rà soát câu hỏi có công thức toán học và hình ảnh, tạo đề thi rồi tự luyện tập.
 
-Ứng dụng chạy **cục bộ, ngoại tuyến 100%** trên một cổng duy nhất (`http://127.0.0.1:8100/`): toàn bộ giao diện, bộ chữ **Be Vietnam Pro** và công thức **KaTeX** đã được đóng gói sẵn, không cần Docker Desktop và không phụ thuộc Internet khi sử dụng.
+Mặc định ứng dụng chạy ngoại tuyến tại `http://127.0.0.1:8100/`, lưu dữ liệu bằng SQLite (`data/triem_ngac.db`) ở chế độ một người dùng (`AUTH_MODE=local`). Font Be Vietnam Pro và thư viện công thức KaTeX đều đóng gói sẵn trong bản build. Khi cần dùng nhiều người dùng hoặc kết nối PostgreSQL 16, bạn đổi cấu hình trong `.env`.
+
+## Tính năng chính
+
+- Nhập đề từ PDF, DOCX, MD và TXT qua worker chạy nền (`app.imports.worker`), có lưu checkpoint để thử lại khi bị ngắt. Công thức Word Equation (OMML) trong file DOCX được chuyển sang LaTeX.
+- Tự trích hình ảnh từ DOCX và PDF (gồm cả vùng đồ họa vector), gắn chú thích (`Hình 1`, `Biển M`, `Mạch A`, ...) xuống thẻ `<figcaption>`, giữ nguyên vùng công thức trong lời giải (`explanation_math`), và cho phép kéo chọn vùng cắt trực tiếp trên trang PDF (`PdfRegionPicker`, zoom từ 100% đến 300%).
+- Rà soát và biên tập câu hỏi: tìm nhanh theo số câu (`12`, `Câu 113`) để nhảy đúng trang, đối chiếu với văn bản hoặc ảnh trang nguồn, gộp tệp đáp án riêng có hoàn tác, cho phép để trống chú thích ảnh (`alt`), và xem ảnh trên hộp thoại phóng to nền tối (`ImageLightboxModal`, zoom 50% đến 400%).
+- Tạo đề theo chương, toàn kho hoặc trộn nhiều chương với 3 chế độ rút câu (`fixed`, `per_attempt`, `non_repeating`), làm bài ở chế độ tập trung (`AttemptRunner`), tự nộp khi hết giờ, làm lại các câu sai và xem thống kê theo đề, chương, câu hỏi.
+- Xem dung lượng cơ sở dữ liệu và tải bản sao lưu SQLite an toàn qua `/api/v1/system/backup` ngay trong menu Dữ liệu & Cài đặt.
 
 ## Yêu cầu hệ thống
 
-- **Windows 10 / 11**
-- **Python 3.12+** (đã thêm vào `PATH`)
-- **PostgreSQL 16** (đang chạy cục bộ trên máy)
-- **Node.js 20+** *(chỉ cần khi build lại giao diện `frontend/dist`)*
+- Windows 10 hoặc 11
+- Python 3.12 trở lên (đã thêm vào `PATH`)
+- Node.js 20 trở lên (khi cần build lại `frontend/dist`)
 
-## Cài đặt và sử dụng nhanh
+## Cài đặt và chạy nhanh
 
 ### 1. Cài đặt lần đầu (`setup.bat`)
 
-1. Bảo đảm đã tạo cơ sở dữ liệu PostgreSQL cho ứng dụng (mặc định `triem_ngac_app`):
-   ```powershell
-   psql -U postgres -c "CREATE DATABASE triem_ngac_app;"
-   ```
-2. Nhấp đúp **`setup.bat`** (hoặc chạy `.\setup.bat` trong PowerShell/Command Prompt).
-   - Script tự kiểm tra Python/PostgreSQL, tạo `backend\.venv`, cài thư viện backend, tạo tệp `.env` từ `.env.example` với `SESSION_SECRET` ngẫu nhiên, build `frontend/dist` nếu chưa có và chạy `alembic upgrade head`.
-   - Nếu tên đăng nhập/mật khẩu PostgreSQL khác mặc định, hãy chỉnh `DATABASE_URL` trong `.env` rồi chạy lại `setup.bat`.
+Nhấp đúp `setup.bat` hoặc chạy `.\setup.bat` trong PowerShell. Script sẽ kiểm tra Python, tạo môi trường ảo `backend\.venv`, cài thư viện backend, sinh tệp `.env` từ [`.env.example`](.env.example) với `SESSION_SECRET` ngẫu nhiên (`DATABASE_URL=sqlite:///data/triem_ngac.db`, `AUTH_MODE=local`), build `frontend/dist` nếu chưa có và chạy `alembic upgrade head` để khởi tạo 19 bảng.
 
 ### 2. Khởi chạy (`start.bat`)
 
-- Nhấp đúp **`start.bat`** để khởi chạy cả **API** và **Worker nhập tài liệu** ở chế độ nền.
-- Khi hệ thống sẵn sàng, trình duyệt mặc định sẽ tự mở tại **`http://127.0.0.1:8100/`**.
-- Log chạy nền nằm trong `tmp\logs\`.
+Nhấp đúp `start.bat` để bật nền cả FastAPI (phục vụ API và giao diện tĩnh) lẫn Import Worker. Khi máy chủ sẵn sàng, trình duyệt tự mở địa chỉ `http://127.0.0.1:8100/`. Nhật ký chạy nền lưu ở `tmp\logs\`.
 
 ### 3. Tắt ứng dụng (`stop.bat`)
 
-- Nhấp đúp **`stop.bat`** để dừng đúng hai tiến trình API và Worker đã bật bằng `start.bat`.
+Nhấp đúp `stop.bat` để dừng đúng hai tiến trình API và Worker đã bật từ `start.bat`.
 
-## Chạy ngoại tuyến & cấu hình tách API
+## Cấu trúc thư mục
 
-- **Ngoại tuyến hoàn toàn:** Không tải font hay thư viện từ CDN bên ngoài; **Be Vietnam Pro** (`400/500/600/700`, hỗ trợ đầy đủ tiếng Việt) và **KaTeX** được đóng gói trong `frontend/dist/assets/`.
-- **Tách địa chỉ API (sẵn sàng cho bản di động / APK):** Frontend hỗ trợ biến môi trường `VITE_API_BASE` khi build (mặc định rỗng `""` để gọi cùng origin khi chạy local).
+```text
+triem-ngac-web-app/
+├── backend/
+│   ├── app/
+│   │   ├── analytics/    # Thống kê theo đề, chương, câu hỏi
+│   │   ├── attempts/     # Snapshot lượt làm, chấm điểm, retry-wrong
+│   │   ├── auth/         # Local mode & multi-user session (scrypt)
+│   │   ├── exams/        # Tạo đề, kiểm tra hợp lệ, publish bất biến
+│   │   ├── imports/      # Parser PDF/DOCX/OMML, trích/gắn chú thích ảnh, worker
+│   │   ├── library/      # Banks, chapters, questions, choices, image_assets
+│   │   ├── sharing/      # Share link & lịch sử lượt làm
+│   │   └── system/       # Trạng thái lưu trữ & sao lưu SQLite
+│   ├── migrations/       # Alembic 0001..0014 (19 bảng)
+│   └── tests/            # Bộ kiểm thử pytest
+├── frontend/
+│   └── src/
+│       ├── api/          # HTTP client & kiểu TypeScript sinh từ OpenAPI
+│       ├── components/   # AppShell, Lightbox, ImportSteps, ThemeToggle, ...
+│       ├── features/     # 8 module: home, auth, library, imports, exams, attempts, sharing, analytics
+│       └── test/         # Bộ kiểm thử Vitest
+├── docs/                 # Tài liệu kỹ thuật chi tiết
+├── scripts/              # setup.ps1, start.ps1, stop.ps1
+├── .env.example          # Mẫu biến môi trường (SQLite + local mode)
+├── setup.bat             # Cài đặt lần đầu
+├── start.bat             # Khởi chạy API + Worker
+└── stop.bat              # Dừng API + Worker
+```
 
-## Tài liệu kỹ thuật
+## Chạy ngoại tuyến và cấu hình mở rộng
 
-- [Tính năng & luồng người dùng](docs/features.md)
+Be Vietnam Pro (`400/500/600/700`) và KaTeX được đóng gói sẵn trong `frontend/dist/assets/`. Khi cần tách địa chỉ API cho bản di động hoặc triển khai riêng, đặt biến môi trường `VITE_API_BASE` lúc build frontend (mặc định là chuỗi rỗng `""` để gọi cùng origin).
+
+Cách chuyển sang PostgreSQL 16 hoặc chế độ `AUTH_MODE=multi_user` được ghi trong [Hướng dẫn phát triển](docs/development.md).
+
+## Tài liệu
+
+- [Tính năng và luồng người dùng](docs/features.md)
 - [Kiến trúc hệ thống](docs/architecture.md)
-- [Cơ sở dữ liệu](docs/database.md)
-- [Tài liệu API](docs/api.md)
-- [Định dạng tài liệu nhập](docs/import-format.md)
-- [Hướng dẫn phát triển](docs/development.md)
-- [Hệ thống thiết kế](docs/design-system.md)
+- [Cơ sở dữ liệu và ERD](docs/database.md)
+- [Tài liệu API (`/api/v1`)](docs/api.md)
+- [Quy ước định dạng tệp nhập](docs/import-format.md)
+- [Hướng dẫn phát triển và chạy cục bộ](docs/development.md)
+- [Hệ thống giao diện](docs/design-system.md)
+
+## Giấy phép
+
+Phát hành theo giấy phép [MIT](LICENSE).
