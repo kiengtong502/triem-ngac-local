@@ -64,6 +64,10 @@ Tùy chọn `repeat_wrong_in_round` đi kèm `non_repeating`: khi bật, chỉ n
 
 ## 6. Làm bài (Focus Mode), kết quả và làm lại câu sai
 
+![Sequence tạo đề, làm bài và thống kê](diagrams/exam-attempt-sequence.svg)
+
+*Trình tự tương tác từ lúc tạo và xuất bản đề (`exam_versions`), làm bài trên `AttemptRunner` (`attempt_items`), nộp bài chấm điểm cho tới tổng hợp thống kê theo đề (`GET /exams/{id}/analytics`).*
+
 Đề có hai chế độ làm bài: Luyện tập (cho bấm kiểm tra đúng/sai ngay từng câu) và Kiểm tra (chấm toàn bài khi nộp). Máy chủ giữ mốc hết giờ và tự nộp khi hết thời lượng; tải lại trang sẽ tiếp tục đúng lượt đang làm còn hiệu lực.
 
 Màn làm bài (`AttemptRunner`) chạy ở Focus Mode, ẩn menu điều hướng chung, lưu đáp án ngay theo UUID lựa chọn và hiển thị bảng danh sách câu bên cạnh. Trang kết quả trình bày điểm, đáp án đúng và lời giải theo cấu hình đề. Nếu đề cho xem đáp án đúng, người làm còn lượt hợp lệ và có ít nhất một câu sai hoặc bỏ trống, nút Làm lại các câu sai sẽ tạo ngay một lượt mới chỉ chứa các câu đó.

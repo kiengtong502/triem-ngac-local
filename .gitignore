@@ -55,6 +55,7 @@ Thumbs.db
 .idea/
 
 # Internal project material (kept locally, excluded from public release)
+.archify/
 AGENT/
 docs/superpowers/
 docs/2026-12-04-orca-team.md

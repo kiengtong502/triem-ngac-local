@@ -34,6 +34,10 @@ Nhấp đúp `stop.bat` để dừng đúng hai tiến trình API và Worker đ�
 
 ## Cấu trúc thư mục
 
+![Kiến trúc tổng thể Triếm Ngặc](docs/diagrams/overview.svg)
+
+*Kiến trúc chạy cục bộ trên cổng `127.0.0.1:8100`: FastAPI phục vụ đồng thời React SPA và API `/api/v1`, còn Import Worker chạy nền đọc hàng đợi trên SQLite (`data/triem_ngac.db`) và lưu tệp nguồn, ảnh vào `DATA_DIR`.*
+
 ```text
 triem-ngac-web-app/
 ├── backend/

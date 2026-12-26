@@ -4,14 +4,9 @@ Triếm Ngặc tách thành bốn thành phần chính: giao diện React SPA, m
 
 ## 1. Sơ đồ tổng thể
 
-```mermaid
-flowchart LR
-    Browser["Trình duyệt (React 19 SPA)"] -->|"HTTP :8100 (/api/v1/* + static dist)"| API["FastAPI API (Python 3.12+)"]
-    API -->|"SQLAlchemy 2"| DB["SQLite (data/triem_ngac.db · 19 bảng)"]
-    API -->|"Đọc/ghi tệp & ảnh (kiểm tra quyền)"| Storage["DATA_DIR (tệp nguồn + images/)"]
-    Worker["Import Worker (app.imports.worker)"] -->|"advisory_lock & checkpoint"| DB
-    Worker -->|"Đọc PDF/DOCX/MD/TXT & chuẩn hóa ảnh"| Storage
-```
+![Kiến trúc tổng thể Triếm Ngặc](diagrams/overview.svg)
+
+*Hệ thống chạy ngoại tuyến trên máy local (`127.0.0.1:8100`), tách tiến trình API phục vụ React SPA với Background Worker xử lý tài liệu; cả hai cùng đọc ghi SQLite (`data/triem_ngac.db`) và thư mục `DATA_DIR`.*
 
 Khi chạy cục bộ bằng `start.bat`, hệ thống mở 2 tiến trình nền trên một cổng duy nhất `http://127.0.0.1:8100/`:
 
@@ -51,18 +46,19 @@ Backend chia theo các gói nghiệp vụ độc lập, mỗi gói gồm `models
 
 Danh mục endpoint xem tại [Tài liệu API](api.md), lược đồ 19 bảng xem tại [Cơ sở dữ liệu và ERD](database.md).
 
+![Cấu trúc module Triếm Ngặc](diagrams/repo-structure.svg)
+
+*Phân nhánh các module chính giữa `backend/app/` và `frontend/src/`, ánh xạ gần như 1-1 theo từng miền nghiệp vụ (`auth`, `library`, `imports`, `exams`, `attempts`, `sharing`, `analytics`).*
+
 ## 4. Đường ống nhập liệu và trích xuất ảnh
 
-```mermaid
-flowchart TD
-    Upload["POST /api/v1/imports"] --> Store["Lưu tệp vào DATA_DIR + tạo import_jobs"]
-    Store --> Worker["Import Worker đọc hàng đợi SQLite / PostgreSQL"]
-    Worker --> Readers["Readers: PDF / DOCX + OMML / MD / TXT"]
-    Readers --> Parser["parser.py + answers.py"]
-    Parser --> AutoMerge["Tự động ghép đáp án cuối DOCX (nếu có)"]
-    Worker --> ImgCore["imports/images/ (không phụ thuộc web/DB)"]
-    ImgCore --> ImgCand["image_candidates.py: tự gắn ảnh tin cậy cao + đưa phần còn lại vào khay rà"]
-```
+![Workflow import đề PDF và DOCX](diagrams/import-workflow.svg)
+
+*Luồng xử lý tài liệu từ lúc tải lên đến khi rà soát: tạo `ImportJob`, worker đọc từng trang/block có checkpoint, tách câu hỏi, áp đáp án nội tuyến, bảo vệ vùng công thức lời giải (`explanation_math`) và gắn chú thích ảnh tự động.*
+
+![Vòng đời trạng thái ImportJob](diagrams/import-lifecycle.svg)
+
+*6 trạng thái thật của `ImportJob` trong cơ sở dữ liệu (`queued`, `running`, `succeeded`, `partial`, `failed`, `interrupted`). Khi gọi `POST /imports/{id}/retry`, hệ thống tạo `job_id` mới kế thừa checkpoint thay vì mở lại bản ghi cũ.*
 
 Gói `backend/app/imports/images/` chỉ xử lý tài liệu và hình ảnh, không phụ thuộc FastAPI hay SQLAlchemy. Tầng adapter `image_candidates.py` lo phần lưu `image_assets`, `import_image_candidates`, theo dõi tệp đang ghi và cập nhật `checkpoint` để phục hồi sau khi bị ngắt.
 

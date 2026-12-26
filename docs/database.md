@@ -4,46 +4,9 @@ Triếm Ngặc dùng SQLAlchemy và Alembic (chuỗi migration từ `0001_librar
 
 ## 1. Sơ đồ quan hệ thực thể (ERD)
 
-Các đường nối trong sơ đồ thể hiện các khóa ngoại (Foreign Key) được khai báo trực tiếp trong schema; các tham chiếu logic không khai báo FK được liệt kê ở mục 3.
+![Sơ đồ ERD cơ sở dữ liệu Triếm Ngặc](diagrams/erd.svg)
 
-```mermaid
-erDiagram
-    users ||--o{ user_sessions : owns
-    users ||--o{ banks : owns
-    users ||--o{ exams : owns
-    users o|--o{ attempts : takes
-
-    banks ||--o{ chapters : contains
-    banks ||--o{ questions : contains
-    banks ||--o{ image_assets : stores
-    chapters ||--o{ questions : groups
-    questions ||--o{ choices : offers
-
-    banks ||--o{ source_documents : stores
-    banks ||--o{ source_blocks : contains
-    source_documents ||--o{ source_blocks : extracts
-    source_documents ||--o{ import_image_candidates : discovers
-    banks ||--o{ import_image_candidates : reviews
-    image_assets o|--o{ import_image_candidates : renders
-    banks ||--o{ import_image_operations : records
-    banks ||--o{ import_jobs : queues
-    source_documents ||--o{ import_jobs : processes
-    banks ||--o{ answer_entries : stages
-    import_jobs ||--o{ answer_entries : produces
-    source_documents ||--o{ answer_entries : references
-    banks ||--o{ merge_operations : records
-    import_jobs ||--o{ merge_operations : applies
-    chapters o|--o{ merge_operations : scopes
-
-    banks ||--o{ exams : supplies
-    chapters o|--o{ exams : scopes
-    exams ||--o{ exam_versions : publishes
-    exams ||--o{ exam_share_links : shares
-    exams ||--o{ attempts : receives
-    exam_versions ||--o{ attempts : snapshots
-    exam_share_links o|--o{ attempts : attributes
-    attempts ||--o{ attempt_items : contains
-```
+*Lược đồ 19 bảng với đầy đủ cột vật lý và 32 khóa ngoại khai báo trực tiếp trong SQLAlchemy models, chia theo nhóm miền với `banks` là gốc cô lập dữ liệu. Các tham chiếu logic không dùng khóa ngoại cứng được liệt kê ở mục 3.*
 
 ## 2. Chi tiết 19 bảng theo nhóm
 
