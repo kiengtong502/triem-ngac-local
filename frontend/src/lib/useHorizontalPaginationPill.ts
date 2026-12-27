@@ -5,16 +5,27 @@ interface PillRect {
   width: number;
 }
 
+export interface HorizontalPaginationPillOptions {
+  activeSelector?: string;
+  pillSelector?: string;
+}
+
+const DEFAULT_ACTIVE_SELECTOR = "button[aria-current='page']";
+const DEFAULT_PILL_SELECTOR = '.pagination-active-bg';
+
 export function useHorizontalPaginationPill(
   navRef: RefObject<HTMLElement | null>,
   activeKey: string | number,
   prefersReduced: boolean,
+  options?: HorizontalPaginationPillOptions,
 ): void {
+  const activeSelector = options?.activeSelector ?? DEFAULT_ACTIVE_SELECTOR;
+  const pillSelector = options?.pillSelector ?? DEFAULT_PILL_SELECTOR;
   const prevRef = useRef<PillRect | null>(null);
 
   useLayoutEffect(() => {
     const nav = navRef.current;
-    const activeBtn = nav?.querySelector<HTMLElement>("button[aria-current='page']") ?? null;
+    const activeBtn = nav?.querySelector<HTMLElement>(activeSelector) ?? null;
     if (!activeBtn) {
       prevRef.current = null;
       return;
@@ -22,7 +33,7 @@ export function useHorizontalPaginationPill(
 
     const left = activeBtn.offsetLeft;
     const width = activeBtn.offsetWidth;
-    const pill = activeBtn.querySelector<HTMLElement>('.pagination-active-bg');
+    const pill = activeBtn.querySelector<HTMLElement>(pillSelector);
     const prev = prevRef.current;
 
     if (prev && pill && !prefersReduced && typeof pill.animate === 'function') {
@@ -45,11 +56,11 @@ export function useHorizontalPaginationPill(
     }
 
     prevRef.current = { left, width };
-  }, [navRef, activeKey, prefersReduced]);
+  }, [navRef, activeKey, prefersReduced, activeSelector, pillSelector]);
 
   useLayoutEffect(() => {
     if (prevRef.current) return;
-    const activeBtn = navRef.current?.querySelector<HTMLElement>("button[aria-current='page']");
+    const activeBtn = navRef.current?.querySelector<HTMLElement>(activeSelector);
     if (activeBtn) {
       prevRef.current = { left: activeBtn.offsetLeft, width: activeBtn.offsetWidth };
     }

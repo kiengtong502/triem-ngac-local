@@ -20,3 +20,25 @@ test('ignores white highlight and keeps colored highlight', () => {
   expect(spans[0].style.backgroundColor).toBe('');
   expect(spans[1].style.backgroundColor).not.toBe('');
 });
+
+test('sets contrasting text color automatically on light and dark highlights', () => {
+  const { container } = render(
+    <TextRuns
+      runs={[
+        { text: 'LightHex', bold: false, underline: false, highlight: '#FFFF00' },
+        { text: 'LightShortHex', bold: false, underline: false, highlight: '#ff0' },
+        { text: 'LightNamed', bold: false, underline: false, highlight: 'yellow' },
+        { text: 'DarkHex', bold: false, underline: false, highlight: '#1e293b' },
+        { text: 'ExplicitColor', bold: false, underline: false, highlight: '#FFFF00', color: '#DC2626' },
+      ]}
+    />,
+  );
+  const spans = container.querySelectorAll('span');
+  expect(spans[0].style.color).toBe('rgb(15, 23, 42)');
+  expect(spans[0].style.borderRadius).toBe('3px');
+  expect(spans[0].style.padding).toBe('0px 3px');
+  expect(spans[1].style.color).toBe('rgb(15, 23, 42)');
+  expect(spans[2].style.color).toBe('rgb(15, 23, 42)');
+  expect(spans[3].style.color).toBe('rgb(248, 250, 252)');
+  expect(spans[4].style.color).toBe('rgb(220, 38, 38)');
+});

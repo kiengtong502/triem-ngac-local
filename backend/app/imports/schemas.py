@@ -149,6 +149,7 @@ class ChapterDraft(BaseModel):
     id: UUID
     title: str
     order: int
+    question_count: int = 0
 
 
 class AnswerEntry(BaseModel):

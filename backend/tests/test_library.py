@@ -103,7 +103,7 @@ def test_chapter_update_and_cross_bank_validation(client):
     chapter_id = bank['chapters'][0]['id']
     response = client.patch(f'/api/v1/chapters/{chapter_id}', json={'bank_revision': bank['revision'], 'title': 'Renamed', 'order': 9})
     assert response.status_code == 200
-    assert response.json()['chapters'][0] == {'id': chapter_id, 'title': 'Renamed', 'order': 0}
+    assert response.json()['chapters'][0] == {'id': chapter_id, 'title': 'Renamed', 'order': 0, 'question_count': 0}
     assert response.json()['revision'] == bank['revision'] + 1
     assert client.patch(f'/api/v1/chapters/{chapter_id}', json={'bank_revision': bank['revision'], 'title': 'Stale', 'order': 0}).status_code == 409
     other = setup_bank(client)
@@ -302,3 +302,30 @@ def test_bank_position_numbering_across_insert_move_delete_and_filters(client):
     after_delete = client.get(f"/api/v1/banks/{bank['id']}/questions?limit=100").json()['items']
     assert [q['bank_position'] for q in after_delete] == list(range(1, 10))
     assert [q['source_number'] for q in after_delete] == ['1', '2', '3', None, '4', '6', '7', '8', '5']
+
+
+def test_bank_detail_returns_chapter_question_counts_including_empty_chapter(client):
+    bank = setup_bank(client)
+    ch1 = bank['chapters'][0]['id']
+    bank = client.post(
+        f"/api/v1/banks/{bank['id']}/chapters",
+        json={'bank_revision': bank['revision'], 'title': 'Chapter 2'},
+    ).json()
+    ch2 = bank['chapters'][1]['id']
+    bank = client.post(
+        f"/api/v1/banks/{bank['id']}/chapters",
+        json={'bank_revision': bank['revision'], 'title': 'Empty Chapter'},
+    ).json()
+    ch3 = bank['chapters'][2]['id']
+
+    for idx in range(3):
+        latest = client.get(f"/api/v1/banks/{bank['id']}").json()
+        add_question(client, latest, draft(ch1, source_number=f'1.{idx + 1}'))
+
+    latest = client.get(f"/api/v1/banks/{bank['id']}").json()
+    add_question(client, latest, draft(ch2, source_number='2.1'))
+
+    detail = client.get(f"/api/v1/banks/{bank['id']}").json()
+    assert detail['question_count'] == 4
+    counts_by_id = {c['id']: c['question_count'] for c in detail['chapters']}
+    assert counts_by_id == {ch1: 3, ch2: 1, ch3: 0}

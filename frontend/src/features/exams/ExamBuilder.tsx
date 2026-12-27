@@ -1,17 +1,16 @@
 import { BarChart3, ListChecks, Play, Save, Send } from 'lucide-react';
-import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useReducedMotion } from 'motion/react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
 import { setExamBreadcrumb } from '../../components/AppShell';
 import Select from '../../components/Select';
+import { useHorizontalPaginationPill } from '../../lib/useHorizontalPaginationPill';
 import { useOptionalAuth } from '../auth/AuthContext';
 import AttemptHistory from '../attempts/AttemptHistory';
 import DrawProgress, { RESTART_CONFIRMATION } from '../attempts/DrawProgress';
 import ExamValidationPanel, { type ValidationReportDisplay } from './ExamValidationPanel';
-
-const TAB_EASE = [0.22, 1, 0.36, 1] as const;
 
 type AttemptSessionView = components['schemas']['AttemptSessionView'];
 type BankDetail = components['schemas']['BankDetail'];
@@ -169,10 +168,7 @@ export default function ExamBuilder({
   const auth = useOptionalAuth();
   const isLocalMode = auth?.authMode === 'local';
   const reducedMotion = useReducedMotion();
-  const segTransition = {
-    duration: reducedMotion ? 0 : 0.22,
-    ease: TAB_EASE,
-  };
+  const tabsNavRef = useRef<HTMLElement | null>(null);
   const examId = propBankId ? undefined : (propExamId ?? params.examId);
   const isCreateMode = !examId;
 
@@ -190,6 +186,10 @@ export default function ExamBuilder({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [examTab, setExamTab] = useState<ExamTab>('config');
+  useHorizontalPaginationPill(tabsNavRef, examTab, Boolean(reducedMotion), {
+    activeSelector: "button[aria-selected='true']",
+    pillSelector: '.seg-indicator',
+  });
   const [validationReport, setValidationReport] = useState<ValidationReportDisplay | null>(null);
 
   // Form state — default preset: "Tự ôn tập"
@@ -635,6 +635,11 @@ export default function ExamBuilder({
     <form id="exam-config-form" className="stack exam-config-form" onSubmit={handleSubmit}>
       <section className="exam-config-section">
         <SectionHeading className="heading-sm">Thông tin &amp; Nguồn câu</SectionHeading>
+        {bank && (
+          <p className="field-hint tabular" style={{ margin: 0 }}>
+            Kho nguồn: {bank.question_count} câu hỏi · {chapters.length} chương
+          </p>
+        )}
         <div className="field">
           <label htmlFor="exam-title">Tiêu đề đề</label>
           <input
@@ -655,7 +660,10 @@ export default function ExamBuilder({
               value={scopeKind}
               onChange={(value) => setScopeKind(value as CreateExamRequest['scope_kind'])}
               options={[
-                { value: 'whole_bank', label: 'Cả bộ câu hỏi' },
+                {
+                  value: 'whole_bank',
+                  label: bank ? `Cả bộ câu hỏi (${bank.question_count} câu)` : 'Cả bộ câu hỏi',
+                },
                 { value: 'chapter', label: 'Theo chương' },
                 { value: 'mixed', label: 'Đề trộn' },
               ]}
@@ -672,7 +680,7 @@ export default function ExamBuilder({
                 onChange={(value) => setScopeChapterId(value)}
                 options={chapters.map((ch) => ({
                   value: ch.id,
-                  label: `${ch.order}. ${ch.title}`,
+                  label: `${ch.order}. ${ch.title} (${ch.question_count ?? 0} câu)`,
                 }))}
               />
             </div>
@@ -722,9 +730,23 @@ export default function ExamBuilder({
                   className="input tabular"
                   type="number"
                   min={1}
+                  max={bank && bank.question_count > 0 ? bank.question_count : undefined}
                   value={totalQuestions}
                   onChange={(e) => setTotalQuestions(e.target.value)}
                 />
+                {bank && (
+                  <span className="field-hint tabular">
+                    Tối đa {bank.question_count} câu trong kho
+                  </span>
+                )}
+                {bank && Number.isFinite(parsedTotal) && parsedTotal > bank.question_count && (
+                  <span
+                    className="field-error tabular"
+                    style={{ marginTop: 2, color: 'var(--danger)' }}
+                  >
+                    Vượt quá số câu hiện có trong kho ({bank.question_count} câu).
+                  </span>
+                )}
               </div>
               <div className="field">
                 <label htmlFor="exam-allocation-mode">Cách phân bổ</label>
@@ -754,36 +776,60 @@ export default function ExamBuilder({
                     </tr>
                   </thead>
                   <tbody>
-                    {chapters.map((ch) => (
-                      <tr key={ch.id}>
-                        <td>
-                          {ch.order}. {ch.title}
-                        </td>
-                        <td>
-                          <input
-                            aria-label={
-                              allocationMode === 'percentage'
-                                ? `Tỷ lệ ${ch.title}`
-                                : `Số câu ${ch.title}`
-                            }
-                            className="input tabular"
-                            type="number"
-                            min={0}
-                            step={allocationMode === 'percentage' ? '0.01' : '1'}
-                            value={allocationValues[ch.id] ?? '0'}
-                            onChange={(e) =>
-                              setAllocationValues((prev) => ({
-                                ...prev,
-                                [ch.id]: e.target.value,
-                              }))
-                            }
-                          />
-                        </td>
-                        <td className="tabular" data-testid={`resolved-count-${ch.id}`}>
-                          {resolvedCounts ? `${resolvedCounts[ch.id] ?? 0} câu` : '—'}
-                        </td>
-                      </tr>
-                    ))}
+                    {chapters.map((ch) => {
+                      const available = ch.question_count ?? 0;
+                      const resolved = resolvedCounts ? (resolvedCounts[ch.id] ?? 0) : null;
+                      const exceeds = resolved !== null && resolved > available;
+                      return (
+                        <tr key={ch.id}>
+                          <td>
+                            <div>
+                              {ch.order}. {ch.title}
+                            </div>
+                            <div className="field-hint tabular">Hiện có {available} câu</div>
+                          </td>
+                          <td>
+                            <input
+                              aria-label={
+                                allocationMode === 'percentage'
+                                  ? `Tỷ lệ ${ch.title}`
+                                  : `Số câu ${ch.title}`
+                              }
+                              className="input tabular"
+                              type="number"
+                              min={0}
+                              max={allocationMode === 'count' ? available : undefined}
+                              step={allocationMode === 'percentage' ? '0.01' : '1'}
+                              value={allocationValues[ch.id] ?? '0'}
+                              onChange={(e) =>
+                                setAllocationValues((prev) => ({
+                                  ...prev,
+                                  [ch.id]: e.target.value,
+                                }))
+                              }
+                            />
+                          </td>
+                          <td
+                            className="tabular"
+                            data-testid={`resolved-count-${ch.id}`}
+                            style={exceeds ? { color: 'var(--danger)' } : undefined}
+                          >
+                            {resolved !== null ? (
+                              <>
+                                <div>{`${resolved} / ${available} câu`}</div>
+                                {exceeds && (
+                                  <div style={{ fontSize: '12px', color: 'var(--danger)' }}>
+                                    vượt quá số câu hiện có
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -814,8 +860,8 @@ export default function ExamBuilder({
                 }))
               }
               options={[
-                { value: 'practice', label: 'Luyện tập (kiểm tra từng câu)' },
-                { value: 'exam', label: 'Kiểm tra (chấm sau khi nộp)' },
+                { value: 'practice', label: 'Kiểm tra từng câu' },
+                { value: 'exam', label: 'Chấm sau khi nộp' },
               ]}
             />
           </div>
@@ -999,6 +1045,7 @@ export default function ExamBuilder({
               type="submit"
               form="exam-config-form"
               className="btn"
+              style={{ minWidth: 124 }}
               disabled={lockActions}
             >
               <Save size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -1007,6 +1054,7 @@ export default function ExamBuilder({
             <button
               type="button"
               className="btn"
+              style={{ minWidth: 152 }}
               disabled={lockActions}
               onClick={() => {
                 setExamTab('config');
@@ -1019,6 +1067,7 @@ export default function ExamBuilder({
             <button
               type="button"
               className="btn btn-primary"
+              style={{ minWidth: 148 }}
               disabled={lockActions}
               onClick={() => {
                 setExamTab('config');
@@ -1096,32 +1145,25 @@ export default function ExamBuilder({
       )}
 
       {exam && (
-        <LayoutGroup id="exam-builder-tabs">
-          <nav className="bank-tabs" role="tablist" aria-label="Các phần của đề">
-            {tabs.map((t) => (
-              <button
-                key={t.id}
-                id={`exam-tab-${t.id}`}
-                type="button"
-                role="tab"
-                className="seg-btn"
-                aria-selected={examTab === t.id}
-                aria-controls={`exam-panel-${t.id}`}
-                onClick={() => setExamTab(t.id)}
-              >
-                {examTab === t.id && (
-                  <motion.span
-                    layoutId="exam-builder-tab-pill"
-                    className="seg-indicator seg-indicator-pill"
-                    transition={segTransition}
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="seg-label">{t.label}</span>
-              </button>
-            ))}
-          </nav>
-        </LayoutGroup>
+        <nav ref={tabsNavRef} className="bank-tabs" role="tablist" aria-label="Các phần của đề">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              id={`exam-tab-${t.id}`}
+              type="button"
+              role="tab"
+              className="seg-btn"
+              aria-selected={examTab === t.id}
+              aria-controls={`exam-panel-${t.id}`}
+              onClick={() => setExamTab(t.id)}
+            >
+              {examTab === t.id && (
+                <span className="seg-indicator seg-indicator-pill" aria-hidden="true" />
+              )}
+              <span className="seg-label">{t.label}</span>
+            </button>
+          ))}
+        </nav>
       )}
 
       <div

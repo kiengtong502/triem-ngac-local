@@ -68,9 +68,24 @@ def get_bank(session: Session, bank_id: UUID) -> BankDetail:
     chapters = session.scalars(select(Chapter).where(Chapter.bank_id == bank_id).order_by(Chapter.order, Chapter.id)).all()
     array_len = func.json_array_length if is_sqlite_session(session) else func.jsonb_array_length
     count, issues = session.execute(select(func.count(Question.id), func.coalesce(func.sum(array_len(Question.issues)), 0)).where(Question.bank_id == bank_id)).one()
+    chapter_counts = dict(
+        session.execute(
+            select(Question.chapter_id, func.count(Question.id))
+            .where(Question.bank_id == bank_id)
+            .group_by(Question.chapter_id)
+        ).all()
+    )
     return BankDetail(id=bank.id, title=bank.title, revision=bank.revision, question_count=count, issue_count=issues,
                       created_at=bank.created_at,
-                      chapters=[ChapterDraft(id=c.id, title=c.title, order=c.order) for c in chapters],
+                      chapters=[
+                          ChapterDraft(
+                              id=c.id,
+                              title=c.title,
+                              order=c.order,
+                              question_count=int(chapter_counts.get(c.id, 0)),
+                          )
+                          for c in chapters
+                      ],
                       sources=[SourceDocumentSummary.model_validate(s, from_attributes=True) for s in
                                session.scalars(select(SourceDocument).where(SourceDocument.bank_id == bank_id)
                                                .order_by(SourceDocument.created_at, SourceDocument.id))])

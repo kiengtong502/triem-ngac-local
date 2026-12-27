@@ -1218,6 +1218,11 @@ export interface components {
             title: string;
             /** Order */
             order: number;
+            /**
+             * Question Count
+             * @default 0
+             */
+            question_count?: number;
         };
         /** ChoiceDistributionItem */
         ChoiceDistributionItem: {

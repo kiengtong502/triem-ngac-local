@@ -29,9 +29,9 @@ function makeBank(): BankDetail {
     issue_count: 1,
     created_at: '2026-12-15T00:00:00Z',
     chapters: [
-      { id: CH1_ID, title: 'Chương 1', order: 1 },
-      { id: CH2_ID, title: 'Chương 2', order: 2 },
-      { id: CH3_ID, title: 'Chương 3', order: 3 },
+      { id: CH1_ID, title: 'Chương 1', order: 1, question_count: 5 },
+      { id: CH2_ID, title: 'Chương 2', order: 2, question_count: 6 },
+      { id: CH3_ID, title: 'Chương 3', order: 3, question_count: 4 },
     ],
     sources: [],
   };
@@ -206,9 +206,9 @@ test('đề trộn tính và hiển thị số câu thực tế từng chương 
   fireEvent.change(screen.getByLabelText(/Tỷ lệ Chương 2/i), { target: { value: '33.33' } });
   fireEvent.change(screen.getByLabelText(/Tỷ lệ Chương 3/i), { target: { value: '33.33' } });
 
-  expect(screen.getByTestId(`resolved-count-${CH1_ID}`)).toHaveTextContent('4 câu');
-  expect(screen.getByTestId(`resolved-count-${CH2_ID}`)).toHaveTextContent('3 câu');
-  expect(screen.getByTestId(`resolved-count-${CH3_ID}`)).toHaveTextContent('3 câu');
+  expect(screen.getByTestId(`resolved-count-${CH1_ID}`)).toHaveTextContent('4 / 5 câu');
+  expect(screen.getByTestId(`resolved-count-${CH2_ID}`)).toHaveTextContent('3 / 6 câu');
+  expect(screen.getByTestId(`resolved-count-${CH3_ID}`)).toHaveTextContent('3 / 4 câu');
 });
 
 test('cảnh báo rõ khi bật Hiện giải thích nhưng tắt Hiện đáp án đúng', async () => {
@@ -430,7 +430,7 @@ test('ExamList opens Slide-Over Drawer for create/edit with presets, collapsible
 
   // Configure timed exam fields directly and verify payload on save
   selectCustomOption(within(modal).getByLabelText('Cách bốc câu'), 'Bốc mới mỗi lượt');
-  selectCustomOption(within(modal).getByLabelText('Chế độ làm bài'), 'Kiểm tra (chấm sau khi nộp)');
+  selectCustomOption(within(modal).getByLabelText('Chế độ làm bài'), 'Chấm sau khi nộp');
   fireEvent.change(within(modal).getByLabelText('Thời lượng (phút)'), { target: { value: '30' } });
   fireEvent.click(within(modal).getByLabelText('Đảo thứ tự câu hỏi'));
   fireEvent.click(within(modal).getByLabelText('Đảo thứ tự lựa chọn'));
@@ -915,4 +915,47 @@ test('ExamBuilder shows Tiếp tục làm bài for fresh draw_mode when exam.has
   const resumeBtn = await screen.findByRole('button', { name: 'Tiếp tục làm bài' });
   fireEvent.click(resumeBtn);
   expect(await screen.findByTestId('return-to')).toHaveTextContent(`/exams/${EXAM_ID}`);
+});
+
+test('ExamBuilder displays bank/chapter question counts and warns when mixed counts exceed availability', async () => {
+  const bank = makeBank();
+  render(
+    <MemoryRouter>
+      <ExamBuilder bankId={BANK_ID} bank={bank} />
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByText('Kho nguồn: 15 câu hỏi · 3 chương')).toBeInTheDocument();
+
+  const scopeSelect = screen.getByLabelText('Phạm vi đề');
+  fireEvent.click(scopeSelect);
+  expect(screen.getByRole('option', { name: 'Cả bộ câu hỏi (15 câu)' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('option', { name: 'Theo chương' }));
+
+  const chapterSelect = screen.getByLabelText('Chọn chương');
+  fireEvent.click(chapterSelect);
+  expect(screen.getByRole('option', { name: '1. Chương 1 (5 câu)' })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: '2. Chương 2 (6 câu)' })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: '3. Chương 3 (4 câu)' })).toBeInTheDocument();
+  fireEvent.keyDown(chapterSelect, { key: 'Escape' });
+
+  selectCustomOption(scopeSelect, 'Đề trộn');
+  const totalInput = screen.getByLabelText('Tổng số câu');
+  expect(totalInput).toHaveAttribute('max', '15');
+  expect(screen.getByText('Tối đa 15 câu trong kho')).toBeInTheDocument();
+  expect(screen.getByText('Hiện có 5 câu')).toBeInTheDocument();
+  expect(screen.getByText('Hiện có 6 câu')).toBeInTheDocument();
+  expect(screen.getByText('Hiện có 4 câu')).toBeInTheDocument();
+
+  const ch1Input = screen.getByLabelText('Số câu Chương 1');
+  expect(ch1Input).toHaveAttribute('max', '5');
+
+  fireEvent.change(totalInput, { target: { value: '20' } });
+  expect(screen.getByText('Vượt quá số câu hiện có trong kho (15 câu).')).toBeInTheDocument();
+
+  fireEvent.change(ch1Input, { target: { value: '7' } });
+  const ch1Resolved = screen.getByTestId(`resolved-count-${CH1_ID}`);
+  expect(ch1Resolved).toHaveTextContent('7 / 5 câu');
+  expect(ch1Resolved).toHaveTextContent('vượt quá số câu hiện có');
+  expect(ch1Resolved.style.color).toBe('var(--danger)');
 });

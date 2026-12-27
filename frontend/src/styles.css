@@ -3571,7 +3571,8 @@ input[type='radio'] {
 }
 
 .pagination button:hover:not([aria-current]):not(:disabled) {
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
 }
 
 .pagination button svg {
@@ -4131,7 +4132,13 @@ details.advanced[open] summary {
   margin-left: auto;
 }
 
+[aria-label='Thao tác đề'] .btn {
+  white-space: nowrap;
+  justify-content: center;
+}
+
 .bank-tabs {
+  position: relative;
   display: inline-flex;
   align-items: center;
   align-self: flex-start;

@@ -29,6 +29,47 @@ function normalizeColor(color: string | null | undefined): string | null {
   return color && !isDarkNeutral(color) ? color : null;
 }
 
+const LIGHT_NAMED_COLORS = new Set([
+  'yellow',
+  'cyan',
+  'lime',
+  'pink',
+  'lightyellow',
+  'lightgreen',
+  'lightblue',
+  'lightgray',
+  'lightgrey',
+  'silver',
+  'white',
+  'aqua',
+  'beige',
+  'ivory',
+  'lavender',
+  'moccasin',
+  'wheat',
+]);
+
+function isLightBackground(color: string): boolean {
+  const normalized = color.trim().toLowerCase();
+  if (LIGHT_NAMED_COLORS.has(normalized)) return true;
+  let r: number;
+  let g: number;
+  let b: number;
+  if (/^#[0-9a-f]{6}$/.test(normalized)) {
+    r = parseInt(normalized.slice(1, 3), 16);
+    g = parseInt(normalized.slice(3, 5), 16);
+    b = parseInt(normalized.slice(5, 7), 16);
+  } else if (/^#[0-9a-f]{3}$/.test(normalized)) {
+    r = parseInt(normalized[1] + normalized[1], 16);
+    g = parseInt(normalized[2] + normalized[2], 16);
+    b = parseInt(normalized[3] + normalized[3], 16);
+  } else {
+    return false;
+  }
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance >= 0.55;
+}
+
 function normalizeHighlight(highlight: string | null | undefined): string | null {
   return highlight && highlight.toUpperCase() !== '#FFFFFF' ? highlight : null;
 }
@@ -103,7 +144,14 @@ export function TextRuns({
         const color = normalizeColor(run.color);
         if (color) style.color = color;
         const highlight = normalizeHighlight(run.highlight);
-        if (highlight) style.backgroundColor = highlight;
+        if (highlight) {
+          style.backgroundColor = highlight;
+          style.borderRadius = '3px';
+          style.padding = '0 3px';
+          if (!color) {
+            style.color = isLightBackground(highlight) ? '#0f172a' : '#f8fafc';
+          }
+        }
 
         const inlineSegments = parseInlineImageSegments(run.text);
         if (inlineSegments.length === 0) {
