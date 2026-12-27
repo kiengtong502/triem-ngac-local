@@ -1726,7 +1726,7 @@ input[type='radio'] {
   grid-template-columns: 1fr;
   opacity: 1;
   min-width: 0;
-  transition: grid-template-columns 0.55s cubic-bezier(0.25, 1, 0.35, 1), opacity 0.3s var(--ux-ease);
+  transition: grid-template-columns 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
 }
 
 .u415-li > span {
@@ -1739,18 +1739,13 @@ input[type='radio'] {
 .u415-li.is-shut {
   grid-template-columns: 0fr;
   opacity: 0;
-  transition: grid-template-columns 0.45s cubic-bezier(0.5, 0, 0.2, 1), opacity 0.2s;
-}
-
-.u415-li.is-shut .u415-in {
-  transform: translateX(-10px) scale(0.9);
+  transition: grid-template-columns 0.18s ease, opacity 0.14s ease;
 }
 
 .u415-in {
   display: flex;
   align-items: center;
   min-width: 0;
-  transition: transform 0.6s var(--motion-out);
 }
 
 .u415-sep {

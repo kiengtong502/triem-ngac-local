@@ -63,9 +63,6 @@ function AttemptRunnerSession() {
   const auth = useOptionalAuth();
   const isLocalMode = auth?.authMode === 'local';
   const returnTo = returnDestination(location.state);
-  const backTo = returnTo ?? (isLocalMode ? '/banks' : '/login');
-  const backLabel = returnTo ? 'Quay lại' : isLocalMode ? 'Kho câu hỏi' : 'Đăng nhập';
-  const showBackLink = Boolean(returnTo) || isLocalMode || !auth?.loading;
   const [initialSession] = useState<AttemptSessionView | null>(() =>
     extractInitialSession(location.state, attemptId),
   );
@@ -79,6 +76,11 @@ function AttemptRunnerSession() {
   const [session, setSession] = useState<AttemptSessionView | null>(() =>
     initialSession && initialSession.state === 'in_progress' ? initialSession : null,
   );
+  const fallbackReturnTo = isLocalMode && session?.exam_id ? `/exams/${session.exam_id}` : null;
+  const resolvedReturnTo = returnTo ?? fallbackReturnTo;
+  const backTo = resolvedReturnTo ?? (isLocalMode ? '/banks' : '/login');
+  const backLabel = resolvedReturnTo ? 'Quay lại' : isLocalMode ? 'Kho câu hỏi' : 'Đăng nhập';
+  const showBackLink = Boolean(resolvedReturnTo) || isLocalMode || !auth?.loading;
   const [loading, setLoading] = useState<boolean>(() => !initialSession);
   const [error, setError] = useState<string | null>(null);
   const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});

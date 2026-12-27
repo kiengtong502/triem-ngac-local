@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { components } from '../api/types';
 import { LOCAL_USER_EMAIL } from '../api/system';
@@ -101,11 +101,11 @@ test('owner progress loading and retry block start until refreshed, then show th
   }));
   render(<MemoryRouter initialEntries={[`/exams/${EXAM_ID}`]}><Routes><Route path="/exams/:examId" element={<ExamBuilder />} /></Routes></MemoryRouter>);
   await screen.findByRole('button', { name: 'Thử lại tiến độ' });
-  expect(screen.getByRole('button', { name: 'Bắt đầu / Tiếp tục làm bài' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Bắt đầu làm bài' })).toBeDisabled();
   fail = false;
   fireEvent.click(await screen.findByRole('button', { name: 'Thử lại tiến độ' }));
   expect(await screen.findByText(/Còn 8 câu mới · Lượt tiếp theo: 8 câu/)).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Bắt đầu / Tiếp tục làm bài' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Bắt đầu làm bài' })).toBeEnabled();
 });
 
 test('owner waits for pending progress and resumes an active attempt before exhaustion', async () => {
@@ -117,7 +117,7 @@ test('owner waits for pending progress and resumes an active attempt before exha
   }));
   render(<MemoryRouter initialEntries={[`/exams/${EXAM_ID}`]}><Routes><Route path="/exams/:examId" element={<ExamBuilder />} /></Routes></MemoryRouter>);
   expect(await screen.findByText('Đang tải tiến độ ôn…')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Bắt đầu / Tiếp tục làm bài' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Bắt đầu làm bài' })).toBeDisabled();
   await act(async () => release(new Response(JSON.stringify({ round_number: 1, pool_total: 23, seen_count: 23, remaining_count: 0, next_attempt_count: 0, has_active_attempt: true, can_start_new_round: false }))));
   expect(screen.getByRole('button', { name: 'Tiếp tục làm bài' })).toBeEnabled();
   expect(screen.queryByRole('button', { name: 'Bắt đầu vòng ôn mới' })).not.toBeInTheDocument();
@@ -778,4 +778,141 @@ test('local mode hides Quyền truy cập, uses 3-column grid, keeps access_mode
   expect(historyBtnRule?.[1]).toContain('white-space: nowrap;');
   const grid3Rule = css.match(/\.exam-form-grid-3\s*\{([^}]+)\}/);
   expect(grid3Rule?.[1]).toContain('repeat(3, minmax(0, 1fr))');
+});
+
+test('ExamList syncs Tiếp tục làm bài label from has_active_attempt and passes bank exams returnTo', async () => {
+  const bank = makeBank();
+  const secondExamId = '33333333-3333-3333-3333-333333333334';
+  const attemptSession: components['schemas']['AttemptSessionView'] = {
+    id: '55555555-5555-5555-5555-555555555555',
+    exam_id: EXAM_ID,
+    exam_version_id: '44444444-4444-4444-4444-444444444444',
+    exam_title: 'Đề đang làm dở',
+    mode: 'practice',
+    state: 'in_progress',
+    resumed: true,
+    started_at: '2026-12-27T10:00:00Z',
+    expires_at: null,
+    server_now: '2026-12-27T10:01:00Z',
+    submitted_at: null,
+    show_score: true,
+    show_correct_answers: true,
+    show_explanation: true,
+    items: [],
+  };
+  const list: ExamSummary[] = [
+    {
+      id: EXAM_ID,
+      bank_id: BANK_ID,
+      title: 'Đề đang làm dở',
+      status: 'published',
+      scope_kind: 'whole_bank',
+      draw_mode: 'fixed',
+      mode: 'practice',
+      published_version: 1,
+      revision: 1,
+      attempt_count: 1,
+      has_active_attempt: true,
+    },
+    {
+      id: secondExamId,
+      bank_id: BANK_ID,
+      title: 'Đề chưa làm',
+      status: 'published',
+      scope_kind: 'whole_bank',
+      draw_mode: 'per_attempt',
+      mode: 'exam',
+      published_version: 1,
+      revision: 1,
+      attempt_count: 0,
+      has_active_attempt: false,
+    },
+  ];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === `/api/v1/banks/${BANK_ID}`) return new Response(JSON.stringify(bank));
+      if (path === `/api/v1/banks/${BANK_ID}/exams`) return new Response(JSON.stringify(list));
+      if (path === `/api/v1/exams/${EXAM_ID}/attempts` && init?.method === 'POST') {
+        return new Response(JSON.stringify(attemptSession), { status: 201 });
+      }
+      return new Response('{}', { status: 404 });
+    }),
+  );
+
+  function AttemptDestinationProbe() {
+    const loc = useLocation();
+    return <p data-testid="return-to">{(loc.state as { returnTo?: string } | null)?.returnTo ?? ''}</p>;
+  }
+
+  render(
+    <MemoryRouter initialEntries={[`/banks/${BANK_ID}/exams`]}>
+      <Routes>
+        <Route path="/banks/:bankId/exams" element={<ExamList />} />
+        <Route path="/attempts/:attemptId" element={<AttemptDestinationProbe />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  const resumeBtn = await screen.findByRole('button', { name: 'Tiếp tục làm bài' });
+  expect(screen.getByRole('button', { name: 'Bắt đầu làm bài' })).toBeInTheDocument();
+  fireEvent.click(resumeBtn);
+  expect(await screen.findByTestId('return-to')).toHaveTextContent(`/banks/${BANK_ID}/exams`);
+});
+
+test('ExamBuilder shows Tiếp tục làm bài for fresh draw_mode when exam.has_active_attempt is true and passes exam returnTo', async () => {
+  const bank = makeBank();
+  const exam = makeExam({
+    status: 'published',
+    published_version: 1,
+    draw_mode: 'fixed',
+    has_active_attempt: true,
+  });
+  const attemptSession: components['schemas']['AttemptSessionView'] = {
+    id: '55555555-5555-5555-5555-555555555556',
+    exam_id: EXAM_ID,
+    exam_version_id: '44444444-4444-4444-4444-444444444444',
+    exam_title: exam.title,
+    mode: 'practice',
+    state: 'in_progress',
+    resumed: true,
+    started_at: '2026-12-27T10:00:00Z',
+    expires_at: null,
+    server_now: '2026-12-27T10:01:00Z',
+    submitted_at: null,
+    show_score: true,
+    show_correct_answers: true,
+    show_explanation: true,
+    items: [],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === `/api/v1/banks/${BANK_ID}`) return new Response(JSON.stringify(bank));
+      if (path === `/api/v1/exams/${EXAM_ID}`) return new Response(JSON.stringify(exam));
+      if (path === `/api/v1/exams/${EXAM_ID}/attempts` && init?.method === 'POST') {
+        return new Response(JSON.stringify(attemptSession), { status: 201 });
+      }
+      if (path === `/api/v1/exams/${EXAM_ID}/attempts`) return new Response('[]');
+      return new Response('{}', { status: 404 });
+    }),
+  );
+
+  function AttemptDestinationProbe() {
+    const loc = useLocation();
+    return <p data-testid="return-to">{(loc.state as { returnTo?: string } | null)?.returnTo ?? ''}</p>;
+  }
+
+  render(
+    <MemoryRouter initialEntries={[`/exams/${EXAM_ID}`]}>
+      <Routes>
+        <Route path="/exams/:examId" element={<ExamBuilder />} />
+        <Route path="/attempts/:attemptId" element={<AttemptDestinationProbe />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  const resumeBtn = await screen.findByRole('button', { name: 'Tiếp tục làm bài' });
+  fireEvent.click(resumeBtn);
+  expect(await screen.findByTestId('return-to')).toHaveTextContent(`/exams/${EXAM_ID}`);
 });

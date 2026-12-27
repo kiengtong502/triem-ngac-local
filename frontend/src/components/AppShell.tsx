@@ -23,7 +23,11 @@ import {
   type ReactNode,
 } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
-import { ApiError } from '../api/client';
+import { api, ApiError } from '../api/client';
+import type { components } from '../api/types';
+
+type BankDetail = components['schemas']['BankDetail'];
+type ExamDetail = components['schemas']['ExamDetail'];
 import {
   downloadDatabaseBackup,
   fetchSystemStorage,
@@ -39,8 +43,20 @@ export { Brand };
 
 export const RAIL_STORAGE_KEY = 'triem-ngac-rail-collapsed';
 export const BANK_BREADCRUMB_TITLE_CHANGED = 'triem-ngac-bank-breadcrumb-title-changed';
+export const EXAM_BREADCRUMB_CHANGED = 'triem-ngac-exam-breadcrumb-changed';
+
+export interface ExamBreadcrumbInfo {
+  title: string;
+  bankId: string;
+  bankTitle: string;
+}
+
+interface ExamBreadcrumbEntry extends ExamBreadcrumbInfo {
+  examId: string;
+}
 
 let currentBankBreadcrumb: { bankId: string; title: string } | null = null;
+let currentExamBreadcrumb: ExamBreadcrumbEntry | null = null;
 
 export function setBankBreadcrumbTitle(bankId: string, title: string | null) {
   const trimmed = title?.trim() ?? '';
@@ -64,6 +80,32 @@ function useBankBreadcrumbTitle(): { bankId: string; title: string } | null {
     window.addEventListener(BANK_BREADCRUMB_TITLE_CHANGED, sync);
     sync();
     return () => window.removeEventListener(BANK_BREADCRUMB_TITLE_CHANGED, sync);
+  }, []);
+  return entry;
+}
+
+export function setExamBreadcrumb(examId: string, info: ExamBreadcrumbInfo | null) {
+  const title = info?.title.trim() ?? '';
+  const bankId = info?.bankId.trim() ?? '';
+  const bankTitle = info?.bankTitle.trim() ?? '';
+  if (!examId || !title || !bankId) {
+    if (currentExamBreadcrumb && (!examId || currentExamBreadcrumb.examId === examId)) {
+      currentExamBreadcrumb = null;
+      window.dispatchEvent(new Event(EXAM_BREADCRUMB_CHANGED));
+    }
+    return;
+  }
+  currentExamBreadcrumb = { examId, title, bankId, bankTitle };
+  window.dispatchEvent(new Event(EXAM_BREADCRUMB_CHANGED));
+}
+
+function useExamBreadcrumb(): ExamBreadcrumbEntry | null {
+  const [entry, setEntry] = useState<ExamBreadcrumbEntry | null>(() => currentExamBreadcrumb);
+  useEffect(() => {
+    const sync = () => setEntry(currentExamBreadcrumb);
+    window.addEventListener(EXAM_BREADCRUMB_CHANGED, sync);
+    sync();
+    return () => window.removeEventListener(EXAM_BREADCRUMB_CHANGED, sync);
   }, []);
   return entry;
 }
@@ -113,16 +155,21 @@ function resolveActiveNav(pathname: string): 'home' | 'banks' | 'import' | 'atte
 function buildBreadcrumbs(
   pathname: string,
   bankBreadcrumb?: { bankId: string; title: string } | null,
+  examBreadcrumb?: ExamBreadcrumbEntry | null,
 ): CrumbPart[] {
   if (pathname === '/') return [['Trang chủ', null]];
   if (pathname === '/banks') return [['Trang chủ', '/'], ['Kho câu hỏi', null]];
 
   const bankExamsMatch = pathname.match(/^\/banks\/([^/]+)\/exams$/);
   if (bankExamsMatch) {
+    const bankTitle =
+      bankBreadcrumb && bankBreadcrumb.bankId === bankExamsMatch[1]
+        ? bankBreadcrumb.title
+        : 'Bộ câu hỏi';
     return [
       ['Trang chủ', '/'],
       ['Kho câu hỏi', '/banks'],
-      ['Bộ câu hỏi', `/banks/${bankExamsMatch[1]}`],
+      [bankTitle, `/banks/${bankExamsMatch[1]}`],
       ['Đề thi', null],
     ];
   }
@@ -142,19 +189,41 @@ function buildBreadcrumbs(
 
   const examAnalyticsMatch = pathname.match(/^\/exams\/([^/]+)\/analytics$/);
   if (examAnalyticsMatch) {
+    const examId = examAnalyticsMatch[1];
+    if (examBreadcrumb && examBreadcrumb.examId === examId) {
+      return [
+        ['Trang chủ', '/'],
+        ['Kho câu hỏi', '/banks'],
+        [examBreadcrumb.bankTitle || 'Bộ câu hỏi', `/banks/${examBreadcrumb.bankId}`],
+        ['Đề thi', `/banks/${examBreadcrumb.bankId}/exams`],
+        [examBreadcrumb.title, `/exams/${examId}`],
+        ['Thống kê', null],
+      ];
+    }
     return [
       ['Trang chủ', '/'],
       ['Kho câu hỏi', '/banks'],
-      ['Đề thi', `/exams/${examAnalyticsMatch[1]}`],
-      ['Phân tích đề', null],
+      ['Đề thi', `/exams/${examId}`],
+      ['Thống kê', null],
     ];
   }
 
-  if (/^\/exams\/[^/]+$/.test(pathname)) {
+  const examDetailMatch = pathname.match(/^\/exams\/([^/]+)$/);
+  if (examDetailMatch) {
+    const examId = examDetailMatch[1];
+    if (examBreadcrumb && examBreadcrumb.examId === examId) {
+      return [
+        ['Trang chủ', '/'],
+        ['Kho câu hỏi', '/banks'],
+        [examBreadcrumb.bankTitle || 'Bộ câu hỏi', `/banks/${examBreadcrumb.bankId}`],
+        ['Đề thi', `/banks/${examBreadcrumb.bankId}/exams`],
+        [examBreadcrumb.title, null],
+      ];
+    }
     return [
       ['Trang chủ', '/'],
       ['Kho câu hỏi', '/banks'],
-      ['Cấu hình đề thi', null],
+      ['Đề thi', null],
     ];
   }
 
@@ -180,7 +249,42 @@ function buildBreadcrumbs(
 /* Lucian UX/UI Prompt #415 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#415 */
 function Breadcrumbs({ pathname }: { pathname: string }) {
   const bankBreadcrumb = useBankBreadcrumbTitle();
-  const parts = useMemo(() => buildBreadcrumbs(pathname, bankBreadcrumb), [pathname, bankBreadcrumb]);
+  const examBreadcrumb = useExamBreadcrumb();
+  const examAnalyticsMatch = pathname.match(/^\/exams\/([^/]+)\/analytics$/);
+  const examAnalyticsId = examAnalyticsMatch?.[1] ?? '';
+
+  useEffect(() => {
+    if (!examAnalyticsId || currentExamBreadcrumb?.examId === examAnalyticsId) return;
+    let active = true;
+    api<ExamDetail>(`/api/v1/exams/${examAnalyticsId}`)
+      .then(async (loadedExam) => {
+        if (!active || !loadedExam?.id || !loadedExam?.title || !loadedExam?.bank_id) return;
+        let bankTitle = '';
+        try {
+          const loadedBank = await api<BankDetail>(`/api/v1/banks/${loadedExam.bank_id}`);
+          if (loadedBank?.title) bankTitle = loadedBank.title;
+        } catch {
+          // Bỏ qua im lặng nếu không tải được tên bộ câu hỏi
+        }
+        if (!active) return;
+        setExamBreadcrumb(loadedExam.id, {
+          title: loadedExam.title,
+          bankId: loadedExam.bank_id,
+          bankTitle,
+        });
+      })
+      .catch(() => {
+        // Bỏ qua im lặng để không ảnh hưởng luồng chính
+      });
+    return () => {
+      active = false;
+    };
+  }, [examAnalyticsId]);
+
+  const parts = useMemo(
+    () => buildBreadcrumbs(pathname, bankBreadcrumb, examBreadcrumb),
+    [pathname, bankBreadcrumb, examBreadcrumb],
+  );
   const [compact, setCompact] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 768 : false));
   const [expanded, setExpanded] = useState(false);
   const [prevPath, setPrevPath] = useState(pathname);

@@ -71,6 +71,7 @@ class ExamSummary(BaseModel):
     published_version: int | None
     revision: int
     attempt_count: int
+    has_active_attempt: bool = False
 
 
 class ExamDetail(ExamSummary):

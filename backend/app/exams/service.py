@@ -1,9 +1,10 @@
 import random
 from copy import deepcopy
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import acquire_write_lock
@@ -24,26 +25,68 @@ def require_owned_exam(session: Session, exam_id: UUID, user_id: UUID) -> Exam:
     return exam
 
 
-def get_exam(session: Session, exam_id: UUID) -> ExamDetail:
+def _active_creator_attempt_filters(owner_id: UUID, now: datetime):
+    return (
+        Attempt.is_creator_attempt.is_(True),
+        (Attempt.user_id == owner_id) | Attempt.user_id.is_(None),
+        Attempt.taker_browser_id.is_(None),
+        Attempt.state == 'in_progress',
+        or_(Attempt.expires_at.is_(None), Attempt.expires_at > now),
+    )
+
+
+def get_exam(session: Session, exam_id: UUID, user_id: UUID | None = None) -> ExamDetail:
     exam = require(session, Exam, exam_id)
+    owner_id = user_id or exam.owner_id
+    now = datetime.now(timezone.utc)
+    has_active_attempt = (
+        session.scalar(
+            select(Attempt.id)
+            .where(Attempt.exam_id == exam.id, *_active_creator_attempt_filters(owner_id, now))
+            .limit(1)
+        )
+        is not None
+    )
     return ExamDetail(id=exam.id, bank_id=exam.bank_id, access_mode=exam.access_mode, title=exam.title, status=exam.status,
                       scope_kind=exam.scope_kind, draw_mode=exam.draw_mode,
                       mode=ExamSettings.model_validate(exam.settings).mode, published_version=exam.published_version,
                       revision=exam.revision, attempt_count=session.scalar(select(func.count()).select_from(Attempt)
-                          .where(Attempt.exam_id == exam.id)), scope_chapter_id=exam.scope_chapter_id,
+                          .where(Attempt.exam_id == exam.id)), has_active_attempt=has_active_attempt,
+                      scope_chapter_id=exam.scope_chapter_id,
                       total_questions=exam.total_questions, allocations=exam.allocations, settings=exam.settings,
                       latest_validation=validate_exam_scope(session, exam))
 
 
-def list_exams(session: Session, bank_id: UUID) -> list[ExamSummary]:
-    require(session, Bank, bank_id)
+def list_exams(session: Session, bank_id: UUID, user_id: UUID | None = None) -> list[ExamSummary]:
+    bank = require(session, Bank, bank_id)
+    owner_id = user_id or bank.owner_id
+    now = datetime.now(timezone.utc)
     counts = (select(Attempt.exam_id, func.count().label('count')).group_by(Attempt.exam_id).subquery())
+    rows = list(
+        session.execute(
+            select(Exam, func.coalesce(counts.c.count, 0))
+            .outerjoin(counts, counts.c.exam_id == Exam.id)
+            .where(Exam.bank_id == bank_id)
+            .order_by(Exam.created_at, Exam.id)
+        )
+    )
+    exam_ids = [exam.id for exam, _ in rows]
+    active_exam_ids = (
+        set(
+            session.scalars(
+                select(Attempt.exam_id)
+                .where(Attempt.exam_id.in_(exam_ids), *_active_creator_attempt_filters(owner_id, now))
+                .distinct()
+            )
+        )
+        if exam_ids
+        else set()
+    )
     return [ExamSummary(id=exam.id, bank_id=exam.bank_id, title=exam.title, status=exam.status,
                         scope_kind=exam.scope_kind, draw_mode=exam.draw_mode,
                         mode=ExamSettings.model_validate(exam.settings).mode, published_version=exam.published_version,
-                        revision=exam.revision, attempt_count=count) for exam, count in
-            session.execute(select(Exam, func.coalesce(counts.c.count, 0)).outerjoin(counts, counts.c.exam_id == Exam.id)
-                            .where(Exam.bank_id == bank_id).order_by(Exam.created_at, Exam.id))]
+                        revision=exam.revision, attempt_count=count,
+                        has_active_attempt=exam.id in active_exam_ids) for exam, count in rows]
 
 
 def _validate_config(session: Session, bank_id: UUID, payload: CreateExamRequest):

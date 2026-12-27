@@ -15,7 +15,7 @@ router = APIRouter(prefix='/api/v1', responses={code: {'model': ErrorResponse} f
 @router.get('/banks/{bank_id}/exams', response_model=list[ExamSummary])
 def exams(bank_id: UUID, session: DB, user: CurrentUser):
     require_owned_bank(session, bank_id, user.id)
-    return service.list_exams(session, bank_id)
+    return service.list_exams(session, bank_id, user_id=user.id)
 
 
 @router.post('/banks/{bank_id}/exams', status_code=201, response_model=ExamDetail)
@@ -27,7 +27,7 @@ def create_exam(bank_id: UUID, body: CreateExamRequest, session: DB, user: Curre
 @router.get('/exams/{id}', response_model=ExamDetail)
 def exam(id: UUID, session: DB, user: CurrentUser):
     service.require_owned_exam(session, id, user.id)
-    return service.get_exam(session, id)
+    return service.get_exam(session, id, user_id=user.id)
 
 
 @router.patch('/exams/{id}', response_model=ExamDetail)

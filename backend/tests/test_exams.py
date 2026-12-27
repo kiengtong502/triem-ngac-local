@@ -268,3 +268,29 @@ def test_publish_succeeds_for_pdf_black_text_choices(client):
     published = publish(client, exam)
     assert published.status_code == 200, published.text
     assert (published.json()['status'], published.json()['published_version']) == ('published', 1)
+
+
+def test_exam_list_and_detail_report_has_active_attempt(client):
+    bank, _ = valid_bank(client)
+    exam1 = publish(client, create(client, bank, title='Exam 1')).json()
+    exam2 = publish(client, create(client, bank, title='Exam 2')).json()
+
+    assert client.get(f"/api/v1/exams/{exam1['id']}").json()['has_active_attempt'] is False
+    listed_before = {row['id']: row['has_active_attempt'] for row in client.get(f"/api/v1/banks/{bank['id']}/exams").json()}
+    assert listed_before == {exam1['id']: False, exam2['id']: False}
+
+    started = client.post(f"/api/v1/exams/{exam1['id']}/attempts")
+    assert started.status_code == 200, started.text
+    attempt_id = started.json()['id']
+
+    assert client.get(f"/api/v1/exams/{exam1['id']}").json()['has_active_attempt'] is True
+    assert client.get(f"/api/v1/exams/{exam2['id']}").json()['has_active_attempt'] is False
+    listed_active = {row['id']: row['has_active_attempt'] for row in client.get(f"/api/v1/banks/{bank['id']}/exams").json()}
+    assert listed_active == {exam1['id']: True, exam2['id']: False}
+
+    submitted = client.post(f'/api/v1/attempts/{attempt_id}/submit')
+    assert submitted.status_code == 200, submitted.text
+
+    assert client.get(f"/api/v1/exams/{exam1['id']}").json()['has_active_attempt'] is False
+    listed_after = {row['id']: row['has_active_attempt'] for row in client.get(f"/api/v1/banks/{bank['id']}/exams").json()}
+    assert listed_after == {exam1['id']: False, exam2['id']: False}

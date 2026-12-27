@@ -1427,6 +1427,11 @@ export interface components {
             /** Attempt Count */
             attempt_count: number;
             /**
+             * Has Active Attempt
+             * @default false
+             */
+            has_active_attempt?: boolean;
+            /**
              * Access Mode
              * @default login_required
              * @enum {string}
@@ -1530,6 +1535,11 @@ export interface components {
             revision: number;
             /** Attempt Count */
             attempt_count: number;
+            /**
+             * Has Active Attempt
+             * @default false
+             */
+            has_active_attempt?: boolean;
         };
         /** ExamValidationIssue */
         ExamValidationIssue: {

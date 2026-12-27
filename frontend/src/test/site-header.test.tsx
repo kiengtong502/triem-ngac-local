@@ -7,6 +7,7 @@ import {
   RAIL_STORAGE_KEY,
   resolveRouteMotionKey,
   setBankBreadcrumbTitle,
+  setExamBreadcrumb,
 } from '../components/AppShell';
 
 beforeEach(() => {
@@ -17,6 +18,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setBankBreadcrumbTitle('', null);
+  setExamBreadcrumb('', null);
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -877,4 +879,92 @@ it('keeps route motion key stable across bank sub-tab routes', () => {
   expect(resolveRouteMotionKey('/banks/b-1/exams')).toBe('/banks/b-1/exams');
   expect(resolveRouteMotionKey('/banks/b-2')).toBe('bank-b-2');
   expect(resolveRouteMotionKey('/banks')).toBe('/banks');
+});
+
+it('shows dynamic bank title on /banks/:bankId/exams breadcrumb and falls back cleanly', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/me')) return new Response(JSON.stringify({ id: 'u', email: 'an@example.test', display_name: 'An' }));
+      if (url.endsWith('/health')) return new Response(JSON.stringify({ status: 'ok', database: 'ok' }));
+      return new Promise<Response>(() => {});
+    }),
+  );
+  render(
+    <MemoryRouter initialEntries={['/banks/b1/exams']}>
+      <App />
+    </MemoryRouter>,
+  );
+  await screen.findByText('SQLite · Cục bộ');
+  const header = document.getElementById('context-header') as HTMLElement;
+  const crumbs = within(header).getByRole('navigation', { name: 'Đường dẫn' });
+  expect(crumbs.querySelector('.u415-cur')).toHaveTextContent('Đề thi');
+  expect(within(crumbs).getByRole('link', { name: 'Bộ câu hỏi' })).toHaveAttribute('href', '/banks/b1');
+
+  act(() => {
+    setBankBreadcrumbTitle('b1', 'Ngân hàng Vật lý');
+  });
+  expect(within(crumbs).getByRole('link', { name: 'Ngân hàng Vật lý' })).toHaveAttribute('href', '/banks/b1');
+
+  act(() => {
+    setBankBreadcrumbTitle('other', 'Không được rò');
+  });
+  expect(within(crumbs).getByRole('link', { name: 'Bộ câu hỏi' })).toHaveAttribute('href', '/banks/b1');
+});
+
+it('shows full exam hierarchy and fallbacks on /exams/:id and /exams/:id/analytics breadcrumbs', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/me')) return new Response(JSON.stringify({ id: 'u', email: 'an@example.test', display_name: 'An' }));
+      if (url.endsWith('/health')) return new Response(JSON.stringify({ status: 'ok', database: 'ok' }));
+      return new Promise<Response>(() => {});
+    }),
+  );
+  const view = render(
+    <MemoryRouter initialEntries={['/exams/e1']}>
+      <App />
+    </MemoryRouter>,
+  );
+  await screen.findByText('SQLite · Cục bộ');
+  let header = document.getElementById('context-header') as HTMLElement;
+  let crumbs = within(header).getByRole('navigation', { name: 'Đường dẫn' });
+  expect(crumbs.querySelector('.u415-cur')).toHaveTextContent('Đề thi');
+
+  act(() => {
+    setExamBreadcrumb('e1', {
+      title: 'Đề giữa kỳ',
+      bankId: 'b1',
+      bankTitle: 'Kho Triết học',
+    });
+  });
+  expect(crumbs.querySelector('.u415-cur')).toHaveTextContent('Đề giữa kỳ');
+  expect(within(crumbs).getByRole('link', { name: 'Kho Triết học' })).toHaveAttribute('href', '/banks/b1');
+  expect(within(crumbs).getByRole('link', { name: 'Đề thi' })).toHaveAttribute('href', '/banks/b1/exams');
+
+  view.unmount();
+  setExamBreadcrumb('', null);
+
+  render(
+    <MemoryRouter initialEntries={['/exams/e1/analytics']}>
+      <App />
+    </MemoryRouter>,
+  );
+  await screen.findByText('SQLite · Cục bộ');
+  header = document.getElementById('context-header') as HTMLElement;
+  crumbs = within(header).getByRole('navigation', { name: 'Đường dẫn' });
+  expect(crumbs.querySelector('.u415-cur')).toHaveTextContent('Thống kê');
+  expect(within(crumbs).getByRole('link', { name: 'Đề thi' })).toHaveAttribute('href', '/exams/e1');
+
+  act(() => {
+    setExamBreadcrumb('e1', {
+      title: 'Đề giữa kỳ',
+      bankId: 'b1',
+      bankTitle: 'Kho Triết học',
+    });
+  });
+  expect(crumbs.querySelector('.u415-cur')).toHaveTextContent('Thống kê');
+  expect(within(crumbs).getByRole('link', { name: 'Kho Triết học' })).toHaveAttribute('href', '/banks/b1');
+  expect(within(crumbs).getByRole('link', { name: 'Đề thi' })).toHaveAttribute('href', '/banks/b1/exams');
+  expect(within(crumbs).getByRole('link', { name: 'Đề giữa kỳ' })).toHaveAttribute('href', '/exams/e1');
 });

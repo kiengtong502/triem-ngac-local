@@ -23,6 +23,13 @@ function formatDuration(seconds: number): string {
   return `${mins} phút ${secs} giây`;
 }
 
+function returnLabel(destination: string): string {
+  if (destination === '/my-attempts') return 'Lượt làm của tôi';
+  if (/^\/banks\/[A-Za-z0-9-]+\/exams$/.test(destination)) return 'Quay lại danh sách đề';
+  if (/^\/exams\/[A-Za-z0-9-]+$/.test(destination)) return 'Quay lại trang đề';
+  return 'Quay lại đề chia sẻ';
+}
+
 export default function AttemptResult() {
   const { attemptId } = useParams();
   return <AttemptResultSession key={attemptId} />;
@@ -171,19 +178,19 @@ function AttemptResultSession() {
               {retryingWrong ? 'Đang tạo lượt ôn…' : `Làm lại ${retryWrongCount} câu sai`}
             </button>
           )}
-          {result && isOwner ? (
+          {returnTo ? (
+            <Link
+              className={canRetryWrong ? 'btn' : 'btn btn-primary'}
+              to={returnTo}
+            >
+              {returnLabel(returnTo)}
+            </Link>
+          ) : result && isOwner ? (
             <Link
               to={`/exams/${result.exam_id}`}
               className={canRetryWrong ? 'btn' : 'btn btn-primary'}
             >
               Quay lại trang đề
-            </Link>
-          ) : returnTo ? (
-            <Link
-              className={canRetryWrong ? 'btn' : 'btn btn-primary'}
-              to={returnTo}
-            >
-              {returnTo === '/my-attempts' ? 'Lượt làm của tôi' : 'Quay lại đề chia sẻ'}
             </Link>
           ) : isLocalMode ? (
             <Link className={canRetryWrong ? 'btn' : 'btn btn-primary'} to="/banks">

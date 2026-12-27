@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
+import { setExamBreadcrumb } from '../../components/AppShell';
 import Select from '../../components/Select';
 import { useOptionalAuth } from '../auth/AuthContext';
 import AttemptHistory from '../attempts/AttemptHistory';
@@ -248,6 +249,19 @@ export default function ExamBuilder({
   useEffect(() => {
     onDirtyChange?.(isDirty);
   }, [onDirtyChange, isDirty]);
+
+  useEffect(() => {
+    if (inDrawer || !exam?.id || !exam.title || !exam.bank_id) return;
+    const bankTitle = bank && bank.id === exam.bank_id ? bank.title : '';
+    setExamBreadcrumb(exam.id, {
+      title: exam.title,
+      bankId: exam.bank_id,
+      bankTitle,
+    });
+    return () => {
+      setExamBreadcrumb(exam.id, null);
+    };
+  }, [inDrawer, exam?.id, exam?.title, exam?.bank_id, bank?.id, bank?.title]);
 
   useEffect(() => {
     let active = true;
@@ -584,7 +598,9 @@ export default function ExamBuilder({
             }
           : {}),
       });
-      navigate(`/attempts/${session.id}`, { state: { initialSession: session } });
+      navigate(`/attempts/${session.id}`, {
+        state: { initialSession: session, returnTo: `/exams/${exam.id}` },
+      });
     } catch (err: unknown) {
       setError(err instanceof ApiError ? err.message : 'Không thể bắt đầu lượt làm bài.');
       setProgressRefresh((value) => value + 1);
@@ -607,6 +623,7 @@ export default function ExamBuilder({
 
   const effectiveBankId = exam?.bank_id ?? propBankId ?? bank?.id ?? '';
   const lockActions = saving || validating || publishing;
+  const hasActiveAttempt = Boolean(progress?.has_active_attempt || exam?.has_active_attempt);
   const tabs: { id: ExamTab; label: string }[] = [
     { id: 'config', label: 'Cấu hình đề' },
     { id: 'history', label: 'Lịch sử & Thống kê' },
@@ -1030,9 +1047,9 @@ export default function ExamBuilder({
                     ? 'Đang mở lượt…'
                     : progress?.remaining_count === 0 && !progress.has_active_attempt
                       ? 'Bắt đầu vòng ôn mới'
-                      : progress?.has_active_attempt
+                      : hasActiveAttempt
                         ? 'Tiếp tục làm bài'
-                        : 'Bắt đầu / Tiếp tục làm bài'}
+                        : 'Bắt đầu làm bài'}
                 </button>
               )}
           </div>

@@ -905,7 +905,7 @@ test('AttemptRunner and AttemptResult hide Đăng nhập in local authMode and r
     </AuthProvider>,
   );
 
-  expect(await screen.findByRole('link', { name: 'Kho câu hỏi' })).toHaveAttribute('href', '/banks');
+  expect(await screen.findByRole('link', { name: 'Quay lại' })).toHaveAttribute('href', `/exams/${EXAM_ID}`);
   expect(screen.queryByRole('link', { name: 'Đăng nhập' })).not.toBeInTheDocument();
   runnerView.unmount();
 
@@ -941,4 +941,41 @@ test('AttemptRunner and AttemptResult hide Đăng nhập in local authMode and r
   expect(takerTab.querySelector('.seg-indicator-pill')).toBeInTheDocument();
   fireEvent.click(creatorTab);
   await waitFor(() => expect(creatorTab.querySelector('.seg-indicator-pill')).toBeInTheDocument());
+});
+
+test.each([
+  { returnTo: `/exams/${EXAM_ID}`, resultLabel: 'Quay lại trang đề' },
+  { returnTo: '/banks/11111111-1111-1111-1111-111111111111/exams', resultLabel: 'Quay lại danh sách đề' },
+  { returnTo: '/my-attempts', resultLabel: 'Lượt làm của tôi' },
+])('AttemptRunner and AttemptResult preserve returnTo=$returnTo with contextual back label', async ({ returnTo, resultLabel }) => {
+  const session = makeSession({ expires_at: null, items: [] });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string) => {
+      if (path === `/api/v1/attempts/${ATTEMPT_ID}`) return new Response(JSON.stringify(session));
+      if (path.endsWith('/submit') || path.endsWith('/result')) return new Response(JSON.stringify(makeResult(true)));
+      if (path === `/api/v1/exams/${EXAM_ID}/attempts`) {
+        const metadata: components['schemas']['AttemptSummary'] = {
+          id: ATTEMPT_ID, exam_id: EXAM_ID, exam_version_id: VERSION_ID, state: 'submitted',
+          is_creator_attempt: true, started_at: '2026-12-07T10:00:00Z', expires_at: null,
+          submitted_at: '2026-12-07T10:02:00Z', total_questions: 1, show_score: true, score: 10, correct_count: 1,
+        };
+        return new Response(JSON.stringify([metadata]));
+      }
+      return new Response('{}', { status: 404 });
+    }),
+  );
+
+  render(
+    <MemoryRouter initialEntries={[{ pathname: `/attempts/${ATTEMPT_ID}`, state: { returnTo } }]}>
+      <Routes>
+        <Route path="/attempts/:attemptId" element={<AttemptRunner />} />
+        <Route path="/attempts/:attemptId/result" element={<AttemptResult />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  expect(await screen.findByRole('link', { name: 'Quay lại' })).toHaveAttribute('href', returnTo);
+  fireEvent.click(screen.getByRole('button', { name: 'Nộp bài' }));
+  expect(await screen.findByRole('link', { name: resultLabel })).toHaveAttribute('href', returnTo);
 });

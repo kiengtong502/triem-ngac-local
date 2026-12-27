@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
+import { setBankBreadcrumbTitle } from '../../components/AppShell';
 import Modal from '../../components/Modal';
 import ExamBuilder from './ExamBuilder';
 
@@ -65,6 +66,14 @@ export default function ExamList() {
     void loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    if (!bankId || !bank?.title) return;
+    setBankBreadcrumbTitle(bankId, bank.title);
+    return () => {
+      setBankBreadcrumbTitle(bankId, null);
+    };
+  }, [bankId, bank?.title]);
+
   function openExamModal(next: NonNullable<DrawerState>) {
     setModalSaving(false);
     setModalReady(next.mode === 'create');
@@ -94,7 +103,9 @@ export default function ExamList() {
       const session = await api<AttemptSessionView>(`/api/v1/exams/${examId}/attempts`, {
         method: 'POST',
       });
-      navigate(`/attempts/${session.id}`, { state: { initialSession: session } });
+      navigate(`/attempts/${session.id}`, {
+        state: { initialSession: session, returnTo: `/banks/${bankId}/exams` },
+      });
     } catch (err: unknown) {
       setError(err instanceof ApiError ? err.message : 'Không thể bắt đầu lượt làm bài.');
     } finally {
@@ -206,7 +217,7 @@ export default function ExamList() {
                       onClick={() => void handleStartAttempt(exam.id)}
                     >
                       <Play size={14} strokeWidth={1.75} aria-hidden="true" />
-                      Bắt đầu / Tiếp tục làm bài
+                      {exam.has_active_attempt ? 'Tiếp tục làm bài' : 'Bắt đầu làm bài'}
                     </button>
                   )}
                   <div className="exam-card-secondary-row">
