@@ -7137,11 +7137,29 @@ li.attempt-choice {
   padding: 0;
 }
 
-.pdf-region-toolbar {
-  display: flex;
+.pdf-region-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.pagination.pdf-region-pagination {
+  margin-top: 0;
+  justify-content: center;
+  justify-self: center;
   flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
+  min-width: 0;
+}
+
+.pdf-region-page-single {
+  justify-self: center;
+}
+
+.pdf-region-toolbar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
   gap: 12px;
 }
 
@@ -7149,6 +7167,11 @@ li.attempt-choice {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  justify-self: start;
+}
+
+.pdf-region-fit {
+  justify-self: end;
 }
 
 .pdf-region-zoom-value {
@@ -7992,6 +8015,19 @@ li.attempt-choice {
 
   .modal-panel.modal-editor .modal-body {
     padding: var(--space-4);
+  }
+
+  .pdf-region-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+  }
+
+  .pagination.pdf-region-pagination,
+  .pdf-region-page-single {
+    max-width: 100%;
   }
 }
 

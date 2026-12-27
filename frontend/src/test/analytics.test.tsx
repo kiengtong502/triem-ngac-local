@@ -21,7 +21,7 @@ test('analytics displays overview and refetches creator filter', async () => {
 });
  test('groups validation reasons under one question and edit link', () => {
  render(<MemoryRouter><ExamValidationPanel bankId="b" report={{blocking_issues:[{code:'missing_answer',message:'Chưa có đáp án',question_id:'q',source_number:'66'},{code:'insufficient_choices',message:'Thiếu lựa chọn',question_id:'q',source_number:'66'}],warnings:[]}}/></MemoryRouter>);
- expect(screen.getByText('Câu #66')).toBeInTheDocument();
+ expect(screen.getByText('Câu 66')).toBeInTheDocument();
  expect(screen.getByText('Chưa có đáp án')).toBeInTheDocument();
  expect(screen.getByText('Thiếu lựa chọn')).toBeInTheDocument();
  expect(screen.getAllByRole('link',{name:'Mở câu để sửa'})).toHaveLength(1);

@@ -146,7 +146,7 @@ export default function MergeReview({
       if (!res || res.action === 'skip') continue;
 
       if (row.status === 'ambiguous' && !res.question_id) {
-        return `Đáp án #${idx + 1} có nhiều câu khớp: hãy chọn câu hỏi đích hoặc chuyển sang Bỏ qua.`;
+        return `Đáp án ${idx + 1} có nhiều câu khớp: hãy chọn câu hỏi đích hoặc chuyển sang Bỏ qua.`;
       }
       if (row.status === 'conflict') {
         const needsAnswerConfirm =
@@ -154,7 +154,7 @@ export default function MergeReview({
         const needsExplanationConfirm =
           row.conflicts.includes('explanation') && !res.replace_explanation;
         if (needsAnswerConfirm || needsExplanationConfirm) {
-          return `Đáp án #${idx + 1} bị xung đột: hãy đánh dấu xác nhận ghi đè hoặc chuyển sang Bỏ qua.`;
+          return `Đáp án ${idx + 1} bị xung đột: hãy đánh dấu xác nhận ghi đè hoặc chuyển sang Bỏ qua.`;
         }
       }
     }
@@ -283,7 +283,7 @@ export default function MergeReview({
             {preview.rows.map((row, rowIdx) => {
               const res = resolutions[row.entry_id];
               if (!res) return null;
-              const entryLabel = `Đáp án #${rowIdx + 1}`;
+              const entryLabel = `Đáp án ${rowIdx + 1}`;
               return (
                 <div key={row.entry_id} className="preview-box stack-sm">
                   <div className="row-between merge-row-head">
@@ -337,7 +337,7 @@ export default function MergeReview({
                           { value: '', label: 'Chọn câu hỏi đích' },
                           ...row.candidate_question_ids.map((qid, cIdx) => ({
                             value: qid,
-                            label: `Câu gợi ý #${cIdx + 1}`,
+                            label: `Câu gợi ý ${cIdx + 1}`,
                           })),
                         ]}
                       />

@@ -677,7 +677,7 @@ function CandidateCard({
                     const qIndex = questions.findIndex((item) => item.id === t.question_id);
                     const q = qIndex >= 0 ? questions[qIndex] : undefined;
                     const index = q?.choices.findIndex((ch) => ch.id === t.choice_id) ?? -1;
-                    const qLabel = q?.source_number ?? (qIndex >= 0 ? `#${qIndex + 1}` : '?');
+                    const qLabel = q?.source_number ?? (qIndex >= 0 ? `${qIndex + 1}` : '?');
                     const targetLabel =
                       suggestion.reason === 'math_expression_explanation'
                         ? 'Lời giải'
@@ -718,6 +718,7 @@ function CandidateCard({
                     className="textarea"
                     value={alt}
                     maxLength={500}
+                    placeholder="Không bắt buộc — bỏ trống sẽ dùng mô tả mặc định"
                     onChange={(e) => setAlt(e.target.value)}
                   />
                 </label>
@@ -737,7 +738,7 @@ function CandidateCard({
                         { value: '', label: 'Chọn câu hỏi' },
                         ...questions.map((q, qIdx) => ({
                           value: q.id,
-                          label: `Câu ${q.source_number ?? `#${qIdx + 1}`}`,
+                          label: `Câu ${q.source_number ?? qIdx + 1}`,
                         })),
                       ]}
                     />
@@ -788,7 +789,7 @@ function CandidateCard({
                       const targetIndex = questions.findIndex((q) => q.id === t.question_id);
                       const targetQuestion = targetIndex >= 0 ? questions[targetIndex] : undefined;
                       const targetLabel =
-                        targetQuestion?.source_number ?? (targetIndex >= 0 ? `#${targetIndex + 1}` : '?');
+                        targetQuestion?.source_number ?? (targetIndex >= 0 ? `${targetIndex + 1}` : '?');
                       return (
                         <li key={`${t.question_id}/${t.choice_id}`}>
                           Câu {targetLabel}{' '}
@@ -815,7 +816,7 @@ function CandidateCard({
                 <button
                   type="button"
                   className="btn btn-primary"
-                  disabled={!alt.trim() || !targets.length}
+                  disabled={!targets.length}
                   onClick={() =>
                     void onResolve({
                       candidate_id: c.id,

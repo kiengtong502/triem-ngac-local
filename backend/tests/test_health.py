@@ -10,7 +10,7 @@ def test_health_uses_sqlite(session, client):
     assert session.execute(text("PRAGMA journal_mode")).scalar().lower() == "wal"
     response = client.get("/api/v1/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "database": "ok"}
+    assert response.json() == {"status": "ok", "database": "ok", "auto_shutdown": False}
 
 
 def test_health_database_unavailable(session, client, monkeypatch):

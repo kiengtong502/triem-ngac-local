@@ -10,9 +10,10 @@ def test_apply_requires_targets_and_trimmed_alt():
     with pytest.raises(ValidationError):
         ImageResolution(**base, alt='diagram')
     base['targets'] = [dict(question_id=uuid4(), question_revision=1)]
-    for alt in ['', '  ', 'x' * 501]:
-        with pytest.raises(ValidationError):
-            ImageResolution(**base, alt=alt)
+    with pytest.raises(ValidationError):
+        ImageResolution(**base, alt='x' * 501)
+    assert ImageResolution(**base, alt='').alt == ''
+    assert ImageResolution(**base, alt='  ').alt == ''
     assert ImageResolution(**base, alt='  sơ đồ  ').alt == 'sơ đồ'
 
 

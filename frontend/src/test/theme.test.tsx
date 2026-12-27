@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import ThemeToggle from '../components/ThemeToggle';
+import ThemeToggle, { getCurrentTheme } from '../components/ThemeToggle';
 
 beforeEach(() => {
   localStorage.clear();
@@ -90,6 +90,27 @@ test('dùng cấu trúc #219 (.u219-tg với .u219-sun/.u219-moon) và circular-
   });
 
   delete (document as { startViewTransition?: unknown }).startViewTransition;
+});
+
+test('mặc định giao diện sáng khi chưa đặt data-theme kể cả prefers-color-scheme: dark', () => {
+  document.documentElement.removeAttribute('data-theme');
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(prefers-color-scheme: dark)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  );
+
+  expect(getCurrentTheme()).toBe('light');
+  render(<ThemeToggle />);
+  expect(screen.getByRole('button', { name: 'Chuyển sang giao diện tối' })).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('fallback đổi theme tức thì khi bật prefers-reduced-motion', () => {

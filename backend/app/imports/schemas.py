@@ -21,8 +21,8 @@ class ImageResolution(BaseModel):
 
     @model_validator(mode='after')
     def valid_apply(self):
-        if self.action == 'apply' and (not self.alt or not self.targets):
-            raise ValueError('Apply requires a description and at least one target')
+        if self.action == 'apply' and not self.targets:
+            raise ValueError('Apply requires at least one target')
         keys = [(t.question_id, t.choice_id) for t in self.targets]
         if len(keys) != len(set(keys)):
             raise ValueError('Duplicate image target')

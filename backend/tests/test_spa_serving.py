@@ -69,7 +69,7 @@ def test_spa_routes_static_assets_and_api_404(session, tmp_path, monkeypatch):
 
         health = client.get("/api/v1/health")
         assert health.status_code == 200
-        assert health.json() == {"status": "ok", "database": "ok"}
+        assert health.json() == {"status": "ok", "database": "ok", "auto_shutdown": False}
 
         missing_api = client.get("/api/v1/khong-ton-tai")
         assert missing_api.status_code == 404

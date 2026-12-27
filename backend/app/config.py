@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     import_image_pdf_dpi: int = Field(default=150, gt=0, le=300)
     max_pdf_pages: int = Field(default=500, gt=0)
     job_timeout_seconds: float = Field(default=600, gt=0)
+    auto_shutdown_seconds: float = Field(default=0.0, ge=0)
+    auto_shutdown_startup_grace_seconds: float = Field(default=45.0, ge=0)
 
     @field_validator('allowed_origins', mode='before')
     @classmethod

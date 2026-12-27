@@ -57,7 +57,7 @@ export default function ExamValidationPanel({
                 className="validation-item"
               >
                 <div className="stack-sm">
-                  {issue.question_id && <strong>Câu #{issue.source_number ?? '?'}</strong>}
+                  {issue.question_id && <strong>Câu {issue.source_number ?? '?'}</strong>}
                   {report.blocking_issues
                     .filter((other) =>
                       issue.question_id ? other.question_id === issue.question_id : other === issue,
@@ -96,7 +96,7 @@ export default function ExamValidationPanel({
                 className="validation-item"
               >
                 <div className="stack-sm">
-                  <strong>{warning.source_number ? `Câu #${warning.source_number}` : 'Câu hỏi'}</strong>
+                  <strong>{warning.source_number ? `Câu ${warning.source_number}` : 'Câu hỏi'}</strong>
                   {report.warnings
                     .filter((other) => other.question_id === warning.question_id)
                     .map((reason, reasonIndex) => (

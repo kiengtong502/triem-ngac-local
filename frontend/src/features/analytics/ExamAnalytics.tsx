@@ -238,7 +238,7 @@ export default function ExamAnalytics() {
                       <tr key={q.question_id}>
                         <td className="analytics-question-cell">
                           <div>
-                            Câu #{q.source_number ?? '—'}:{' '}
+                            Câu {q.source_number ?? '—'}:{' '}
                             {hasStemRuns ? (
                               <TextRuns
                                 runs={safeStemRuns}

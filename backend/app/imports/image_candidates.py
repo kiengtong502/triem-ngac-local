@@ -394,7 +394,7 @@ def apply_image_resolutions(session, import_id, owner_id, request):
     for candidate, action, destinations in prepared:
         for row, field, position in destinations:
             refs = list(getattr(row, field) or [])
-            refs.insert(len(refs) if position is None else position, {'asset_id': str(candidate.asset_id), 'alt': action.alt})
+            refs.insert(len(refs) if position is None else position, {'asset_id': str(candidate.asset_id), 'alt': action.alt or 'Hình minh họa'})
             setattr(row, field, refs)
             if field == 'images':
                 changed_choices.add(row)

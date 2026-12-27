@@ -107,7 +107,7 @@ describe('MergeReview', () => {
 
     // Chọn đích cho dòng ambiguous (e1)
     const targetSelect = screen.getByLabelText(/Câu hỏi đích cho đáp án #1/i);
-    selectCustomOption(targetSelect, 'Câu gợi ý #2');
+    selectCustomOption(targetSelect, 'Câu gợi ý 2');
 
     // Đánh dấu bỏ qua cho e3 (mặc định đã là skip, xác nhận vẫn giữ skip)
     const actionSelectE3 = screen.getByLabelText(/Hành động cho đáp án #3/i);

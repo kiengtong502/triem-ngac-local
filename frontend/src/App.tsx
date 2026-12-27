@@ -9,6 +9,7 @@ import AuthPage from './features/auth/AuthPage';
 import SharedExamEntry from './features/sharing/SharedExamEntry';
 import MyAttempts from './features/sharing/MyAttempts';
 import { api, ApiError } from './api/client';
+import { apiUrl } from './api/baseUrl';
 import type { components } from './api/types';
 import ImportForm from './features/imports/ImportForm';
 import JobStatus from './features/imports/JobStatus';
@@ -21,6 +22,7 @@ import AttemptResult from './features/attempts/AttemptResult';
 
 type BankSummary = components['schemas']['BankSummary'];
 type HealthResponse = components['schemas']['HealthResponse'];
+type RuntimeHealthResponse = HealthResponse & { auto_shutdown?: boolean };
 
 function ImportPage() {
   const [banks, setBanks] = useState<BankSummary[]>([]);
@@ -151,7 +153,30 @@ function HealthGate() {
   );
 }
 
+function useRuntimeSession() {
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return;
+    const controller = new AbortController();
+    let eventSource: EventSource | null = null;
+
+    fetch(apiUrl('/api/v1/health'), { credentials: 'include', signal: controller.signal })
+      .then((response) => (response.ok ? (response.json() as Promise<RuntimeHealthResponse>) : null))
+      .then((data) => {
+        if (controller.signal.aborted || data?.auto_shutdown !== true) return;
+        eventSource = new EventSource(apiUrl('/api/v1/system/session'));
+        eventSource.onerror = () => undefined;
+      })
+      .catch(() => undefined);
+
+    return () => {
+      controller.abort();
+      eventSource?.close();
+    };
+  }, []);
+}
+
 export default function App() {
+  useRuntimeSession();
   const inRouter = useInRouterContext();
   const content = (
     <MotionConfig reducedMotion="user">

@@ -34,17 +34,32 @@ test('shows_pending_and_blocked_candidates_after_reload', async () => {
   expect(screen.getAllByText('Bỏ qua')).toHaveLength(2);
 });
 
-test('requires_alt_and_explicit_target', async () => {
+test('requires_explicit_target_and_allows_blank_alt', async () => {
   const posts = setup();
   await screen.findByLabelText('Mô tả ảnh');
   const apply = screen.getByRole('button', { name: 'Xác nhận gắn ảnh' });
   expect(apply).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Mô tả ảnh'), { target: { value: 'Đồ thị' } });
   expect(apply).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Mô tả ảnh'), { target: { value: '' } });
   selectCustomOption(screen.getByLabelText('Câu hỏi đích'), 'Câu 7');
   selectCustomOption(screen.getByLabelText('Vị trí gắn'), 'Lựa chọn A');
   fireEvent.click(screen.getByRole('button', { name: 'Thêm đích' }));
+  expect(apply).toBeEnabled();
   fireEvent.click(apply);
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].actions[0].targets).toEqual([{ question_id: 'q', question_revision: 2, choice_id: 'choice', position: null }]);
+  expect(posts[0].actions[0].alt).toBe('');
+});
+
+test('sends_alt_when_provided', async () => {
+  const posts = setup();
+  await screen.findByLabelText('Mô tả ảnh');
+  fireEvent.change(screen.getByLabelText('Mô tả ảnh'), { target: { value: 'Đồ thị' } });
+  selectCustomOption(screen.getByLabelText('Câu hỏi đích'), 'Câu 7');
+  selectCustomOption(screen.getByLabelText('Vị trí gắn'), 'Lựa chọn A');
+  fireEvent.click(screen.getByRole('button', { name: 'Thêm đích' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Xác nhận gắn ảnh' }));
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0].actions[0].targets).toEqual([{ question_id: 'q', question_revision: 2, choice_id: 'choice', position: null }]);
   expect(posts[0].actions[0].alt).toBe('Đồ thị');

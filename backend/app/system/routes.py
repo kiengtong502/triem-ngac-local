@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime
 import os
 from pathlib import Path
@@ -5,8 +6,8 @@ import sqlite3
 import tempfile
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -19,6 +20,7 @@ from app.db import get_session, is_sqlite_session
 from app.exams.models import Exam
 from app.library.models import Bank, Question
 from app.library.service import fail
+from app.system.runtime import RuntimeSessionMonitor
 
 router = APIRouter(prefix="/api/v1/system")
 DB = Annotated[Session, Depends(get_session)]
@@ -116,4 +118,44 @@ def download_backup(_user: CurrentUser, session: DB) -> FileResponse:
         filename=f"triem-ngac-backup-{today}.db",
         media_type="application/octet-stream",
         background=BackgroundTask(_cleanup_temp_file, tmp_path),
+    )
+
+
+@router.get("/session")
+async def runtime_session(request: Request):
+    if get_settings().auto_shutdown_seconds <= 0:
+        return Response(status_code=204)
+
+    monitor: RuntimeSessionMonitor | None = getattr(request.app.state, "runtime_monitor", None)
+    if monitor is None:
+        return Response(status_code=204)
+
+    async def event_stream():
+        monitor.client_connected()
+        try:
+            yield ": connected\n\n"
+            elapsed = 0
+            while not monitor.shutdown_event.is_set():
+                if await request.is_disconnected():
+                    break
+                try:
+                    await asyncio.wait_for(monitor.shutdown_event.wait(), timeout=1.0)
+                    break
+                except TimeoutError:
+                    elapsed += 1
+                    if elapsed >= 10:
+                        elapsed = 0
+                        yield ": ping\n\n"
+        except asyncio.CancelledError:
+            raise
+        finally:
+            monitor.client_disconnected()
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )

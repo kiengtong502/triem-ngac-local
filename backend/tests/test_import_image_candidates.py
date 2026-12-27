@@ -154,9 +154,21 @@ def test_stale_candidate_or_question_rejected(client, session, image_dir):
     body['actions'][0]['revision'] = 2
     assert client.post(f'/api/v1/imports/{job}/image-resolutions', json=body).status_code == 409
     body['actions'][0]['revision'] = 1
-    for alt in [' ', 'x' * 501]:
-        body['actions'][0]['alt'] = alt
-        assert client.post(f'/api/v1/imports/{job}/image-resolutions', json=body).status_code == 422
+    body['actions'][0]['alt'] = 'x' * 501
+    assert client.post(f'/api/v1/imports/{job}/image-resolutions', json=body).status_code == 422
+
+
+def test_apply_allows_blank_alt_with_default_fallback(client, session, image_dir):
+    bank = setup_bank(client)
+    q = add_question(client, bank, draft(bank['chapters'][0]['id']))
+    job, cid = candidate(client, session, bank)
+    body = resolution(client, bank, cid, [q])
+    body['actions'][0]['alt'] = ''
+    result = client.post(f'/api/v1/imports/{job}/image-resolutions', json=body)
+    assert result.status_code == 200, result.text
+    current = client.get(f"/api/v1/questions/{q['id']}").json()
+    assert len(current['stem_images']) == 1
+    assert current['stem_images'][0]['alt'] == 'Hình minh họa'
 
 
 def test_resolution_request_replay(client, session, image_dir):

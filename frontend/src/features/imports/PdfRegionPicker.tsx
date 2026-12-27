@@ -1,8 +1,11 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useReducedMotion } from 'motion/react';
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { apiUrl } from '../../api/baseUrl';
 import { api, createRequestId } from '../../api/client';
 import AccordionSection from '../../components/AccordionSection';
-import Select from '../../components/Select';
+import { useHorizontalPaginationPill } from '../../lib/useHorizontalPaginationPill';
+import { buildPageSlots } from '../library/BankList';
 
 interface PageSize {
   page: number;
@@ -112,8 +115,10 @@ export default function PdfRegionPicker({
   const [panning, setPanning] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const prefersReduced = useReducedMotion();
   const wrapperRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const pageNavRef = useRef<HTMLElement>(null);
   const start = useRef<[number, number] | null>(null);
   const rightPanRef = useRef<{
     pointerId: number;
@@ -173,7 +178,18 @@ export default function PdfRegionPicker({
     }
   }, [pages, page]);
 
+  useHorizontalPaginationPill(pageNavRef, page, Boolean(prefersReduced));
+
   const size = pages.find((p) => p.page === page);
+  const currentPageIndex = Math.max(0, pages.findIndex((p) => p.page === page));
+  const pageSlots = pages.length > 1 ? buildPageSlots(currentPageIndex + 1, pages.length) : [];
+  const controlsDisabled = pending || disabled;
+
+  function goToPage(nextPage: number) {
+    if (nextPage === page || controlsDisabled) return;
+    setPage(nextPage);
+    setBbox([0, 0, 0, 0]);
+  }
   const valid =
     size &&
     bbox.every(Number.isFinite) &&
@@ -226,39 +242,11 @@ export default function PdfRegionPicker({
             Tệp này chưa có dữ liệu trang để chọn vùng ảnh.
           </p>
         ) : (
-          <fieldset disabled={pending || disabled} className="stack">
+          <fieldset disabled={pending || disabled} className="stack pdf-region-fieldset">
             <legend className="sr-only">Vùng hình</legend>
 
             <div className="pdf-region-toolbar">
-              <label className="field" style={{ maxWidth: 160 }}>
-                Trang PDF
-                <Select
-                  className="select"
-                  value={String(page)}
-                  onChange={(value) => {
-                    setPage(Number(value));
-                    setBbox([0, 0, 0, 0]);
-                  }}
-                  options={pages.map((p) => ({
-                    value: String(p.page),
-                    label: String(p.page),
-                  }))}
-                />
-              </label>
-
               <div className="pdf-region-zoom" role="group" aria-label="Thu phóng trang PDF">
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  aria-label="Thu nhỏ trang PDF"
-                  disabled={zoom <= MIN_ZOOM}
-                  onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
-                >
-                  −
-                </button>
-                <span className="pdf-region-zoom-value tabular" aria-live="polite">
-                  {zoom}%
-                </span>
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -268,15 +256,85 @@ export default function PdfRegionPicker({
                 >
                   +
                 </button>
+                <span className="pdf-region-zoom-value tabular" aria-live="polite">
+                  {zoom}%
+                </span>
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={zoom === MIN_ZOOM}
-                  onClick={() => setZoom(MIN_ZOOM)}
+                  aria-label="Thu nhỏ trang PDF"
+                  disabled={zoom <= MIN_ZOOM}
+                  onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
                 >
-                  Vừa khung
+                  −
                 </button>
               </div>
+
+              {pages.length <= 1 ? (
+                <span className="muted tabular pdf-region-page-single">Trang 1 / 1</span>
+              ) : (
+                <nav
+                  ref={pageNavRef}
+                  className="pagination pdf-region-pagination"
+                  aria-label="Trang PDF"
+                >
+                  <button
+                    type="button"
+                    disabled={controlsDisabled || currentPageIndex <= 0}
+                    aria-label="Trang PDF trước"
+                    onClick={() => {
+                      const prevPage = pages[currentPageIndex - 1]?.page;
+                      if (prevPage !== undefined) goToPage(prevPage);
+                    }}
+                  >
+                    <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  {pageSlots.map((slot, idx) => {
+                    if (slot === '…') {
+                      return (
+                        <span key={`dots-${idx}`} className="dots" aria-hidden="true">
+                          …
+                        </span>
+                      );
+                    }
+                    const targetPage = pages[slot - 1]?.page ?? slot;
+                    const isCurrent = targetPage === page;
+                    return (
+                      <button
+                        key={targetPage}
+                        type="button"
+                        disabled={controlsDisabled}
+                        aria-current={isCurrent ? 'page' : undefined}
+                        aria-label={`Trang PDF ${targetPage}`}
+                        onClick={() => goToPage(targetPage)}
+                      >
+                        {isCurrent && <span className="pagination-active-bg" aria-hidden="true" />}
+                        <span className="pagination-label">{targetPage}</span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    disabled={controlsDisabled || currentPageIndex >= pages.length - 1}
+                    aria-label="Trang PDF sau"
+                    onClick={() => {
+                      const nextPage = pages[currentPageIndex + 1]?.page;
+                      if (nextPage !== undefined) goToPage(nextPage);
+                    }}
+                  >
+                    <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </nav>
+              )}
+
+              <button
+                type="button"
+                className="btn btn-sm pdf-region-fit"
+                disabled={zoom === MIN_ZOOM}
+                onClick={() => setZoom(MIN_ZOOM)}
+              >
+                Vừa khung
+              </button>
             </div>
 
             <div ref={viewportRef} className="pdf-region-viewport">

@@ -1,5 +1,7 @@
+import asyncio
 import os
-from contextlib import asynccontextmanager
+import signal
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -16,7 +18,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.exceptions import HTTPException
 
-from .config import BACKEND_DIR, REPO_ROOT
+from .config import BACKEND_DIR, REPO_ROOT, get_settings
 from .db import get_engine, get_session
 from .library.routes import router as library_router
 from .library.image_routes import router as image_router
@@ -30,19 +32,46 @@ from .auth.security import invalid_origin
 from .sharing.routes import router as sharing_router
 from .analytics.routes import router as analytics_router
 from .system.routes import router as system_router
+from .system.runtime import RuntimeSessionMonitor
 
 
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     database: Literal["ok"]
+    auto_shutdown: bool = False
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    yield
-    if get_engine.cache_info().currsize:
-        get_engine().dispose()
-        get_engine.cache_clear()
+    settings = get_settings()
+
+    def _request_shutdown() -> None:
+        callback = getattr(app.state, "request_shutdown", None)
+        if callable(callback):
+            callback()
+        else:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    monitor = RuntimeSessionMonitor(
+        auto_shutdown_seconds=settings.auto_shutdown_seconds,
+        startup_grace_seconds=settings.auto_shutdown_startup_grace_seconds,
+        shutdown_callback=_request_shutdown,
+    )
+    app.state.runtime_monitor = monitor
+    watchdog_task: asyncio.Task[None] | None = None
+    if settings.auto_shutdown_seconds > 0:
+        watchdog_task = asyncio.create_task(monitor.run_watchdog())
+    try:
+        yield
+    finally:
+        monitor.shutdown_event.set()
+        if watchdog_task is not None:
+            watchdog_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await watchdog_task
+        if get_engine.cache_info().currsize:
+            get_engine().dispose()
+            get_engine.cache_clear()
 
 
 STATIC_ROOT_FILES = frozenset({
@@ -188,7 +217,11 @@ def create_app(frontend_dist: Path | str | None = None) -> FastAPI:
              responses={503: {"model": ErrorResponse}})
     def health(session: Annotated[Session, Depends(get_session)]) -> HealthResponse:
         session.execute(text("SELECT 1"))
-        return HealthResponse(status="ok", database="ok")
+        return HealthResponse(
+            status="ok",
+            database="ok",
+            auto_shutdown=get_settings().auto_shutdown_seconds > 0,
+        )
 
     return app
 

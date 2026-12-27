@@ -6,7 +6,6 @@ import ImportedImageReview from '../features/imports/ImportedImageReview';
 import JobStatus from '../features/imports/JobStatus';
 import PdfRegionPicker from '../features/imports/PdfRegionPicker';
 import ReviewWorkspace from '../features/library/ReviewWorkspace';
-import { selectCustomOption } from './selectHelper';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 test('manual crop bounds and network retry preserve coordinates and request id', async () => {
@@ -412,10 +411,13 @@ test('PdfRegionPicker preserves manual page and bbox when pages array reference 
     />,
   );
 
-  expect(screen.getByLabelText('Trang PDF')).toHaveAttribute('value', '2');
+  expect(screen.getByRole('button', { name: 'Trang PDF 2' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   expect(screen.getByLabelText('Trái (pt)')).toHaveValue(30);
 
-  selectCustomOption(screen.getByLabelText('Trang PDF'), '1');
+  fireEvent.click(screen.getByRole('button', { name: 'Trang PDF 1' }));
   fireEvent.change(screen.getByLabelText('Trái (pt)'), { target: { value: '12' } });
   fireEvent.change(screen.getByLabelText('Trên (pt)'), { target: { value: '24' } });
   fireEvent.change(screen.getByLabelText('Phải (pt)'), { target: { value: '120' } });
@@ -435,7 +437,10 @@ test('PdfRegionPicker preserves manual page and bbox when pages array reference 
     />,
   );
 
-  expect(screen.getByLabelText('Trang PDF')).toHaveAttribute('value', '1');
+  expect(screen.getByRole('button', { name: 'Trang PDF 1' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   expect(screen.getByRole('img', { name: 'Trang PDF 1 để chọn vùng hình' })).toHaveAttribute(
     'src',
     '/api/v1/sources/doc/pages/1.png',
@@ -461,8 +466,16 @@ test('PdfRegionPicker zoom controls scale page and keep pointer selection accura
   const zoomOut = screen.getByRole('button', { name: 'Thu nhỏ trang PDF' });
   const zoomIn = screen.getByRole('button', { name: 'Phóng to trang PDF' });
   const reset = screen.getByRole('button', { name: 'Vừa khung' });
+  const toolbar = container.querySelector('.pdf-region-toolbar') as HTMLDivElement;
+  const zoomGroup = screen.getByRole('group', { name: 'Thu phóng trang PDF' });
   const stage = container.querySelector('.pdf-region-page') as HTMLDivElement;
 
+  expect(Array.from(zoomGroup.children).map((el) => el.textContent?.trim())).toEqual(['+', '100%', '−']);
+  expect(Array.from(toolbar.children).map((el) => el.className)).toEqual([
+    'pdf-region-zoom',
+    'muted tabular pdf-region-page-single',
+    'btn btn-sm pdf-region-fit',
+  ]);
   expect(zoomOut).toBeDisabled();
   expect(reset).toBeDisabled();
   expect(screen.getByText('100%')).toBeInTheDocument();

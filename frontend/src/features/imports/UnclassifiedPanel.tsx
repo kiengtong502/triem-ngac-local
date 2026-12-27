@@ -178,7 +178,7 @@ export default function UnclassifiedPanel({
               />
               <div>
                 <div className="field-hint mono">
-                  Khối #{block.order} ({formatBlockKind(block.kind)})
+                  Khối {block.order} ({formatBlockKind(block.kind)})
                 </div>
                 <div>
                   <TextRuns runs={block.runs} />

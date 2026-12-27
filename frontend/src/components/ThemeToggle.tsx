@@ -9,8 +9,7 @@ export const THEME_CHANGED = 'triem-ngac-theme-changed';
 export function getCurrentTheme(): Theme {
   const attr = document.documentElement.getAttribute('data-theme');
   if (attr === 'dark' || attr === 'light') return attr;
-  const prefersDark = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
-  return prefersDark ? 'dark' : 'light';
+  return 'light';
 }
 
 function prefersReducedMotion(): boolean {
