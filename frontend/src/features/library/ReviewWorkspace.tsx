@@ -12,6 +12,7 @@ import {
   Layers,
   PanelRight,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   X,
@@ -36,6 +37,8 @@ import Modal from '../../components/Modal';
 import QuestionImages, { ownerImageUrl } from '../../components/QuestionImages';
 import Select from '../../components/Select';
 import ImportForm from '../imports/ImportForm';
+import { useHorizontalPaginationPill } from '../../lib/useHorizontalPaginationPill';
+import { usePaginationAnchor } from '../../lib/usePaginationAnchor';
 import ImportedImageReview from '../imports/ImportedImageReview';
 import type { PdfRegionTarget } from '../imports/PdfRegionPicker';
 import MergeReview from '../imports/MergeReview';
@@ -202,6 +205,9 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
   const [questions, setQuestions] = useState<QuestionDraft[]>([]);
   const [totalQuestions, setTotalQuestions] = useState(0);
   const [offset, setOffset] = useState(0);
+  const [loadedQuestionsPageKey, setLoadedQuestionsPageKey] = useState(
+    () => `${bankId ?? ''}:::0`,
+  );
   const [chapterFilter, setChapterFilter] = useState<string>('');
   const [issueFilter, setIssueFilter] = useState<string>('');
   const [questionSearch, setQuestionSearch] = useState('');
@@ -235,6 +241,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
   const [imagesOpen, setImagesOpen] = useState(false);
   const [imageJobs, setImageJobs] = useState<ImportStatus[]>([]);
   const [imageImportId, setImageImportId] = useState('');
+  const [imageReloadEpoch, setImageReloadEpoch] = useState(0);
   const [pendingRegionTarget, setPendingRegionTarget] = useState<PdfRegionTarget | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chapterError, setChapterError] = useState<string | null>(null);
@@ -244,12 +251,25 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
   const morePopoverRef = useRef<HTMLDivElement>(null);
   const moreHighlightRef = useRef<HTMLSpanElement>(null);
 
-  // enterRegion animation on chapter / issue / page switch only (tab bar stays stationary)
+  // enterRegion animation on chapter / issue filter change (page switches animate on loaded data)
   const reducedMotion = useReducedMotion();
   const questionRegionRef = useRef<HTMLDivElement>(null);
+  const paginationNavRef = useRef<HTMLElement>(null);
   const regionAnimRef = useRef<Animation | null>(null);
-  const regionTriggerKey = `${chapterFilter}:${issueFilter}:${offset}`;
+  const regionTriggerKey = `${chapterFilter}:${issueFilter}`;
   const prevRegionKeyRef = useRef<string>(regionTriggerKey);
+
+  const { captureAnchor: captureQuestionAnchor } = usePaginationAnchor({
+    navRef: paginationNavRef,
+    dataKey: loadedQuestionsPageKey,
+    resetKey: `${bankId ?? ''}:${activeTab}:${chapterFilter}:${issueFilter}`,
+  });
+
+  useHorizontalPaginationPill(
+    paginationNavRef,
+    Math.floor(offset / PAGE_SIZE) + 1,
+    Boolean(reducedMotion),
+  );
 
   // Chapter management
   const [chaptersOpen, setChaptersOpen] = useState(false);
@@ -334,6 +354,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
       }
       setQuestions(page.items);
       setTotalQuestions(page.total);
+      setLoadedQuestionsPageKey(`${bankId}:${chapterFilter}:${issueFilter}:${offset}`);
       if (requestedQuestionId) {
         setActiveTab('editor');
         setSelectedQuestionId(requestedQuestionId);
@@ -938,6 +959,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     setOffset(nextOffset);
     setQuestions(page.items);
     setTotalQuestions(page.total);
+    setLoadedQuestionsPageKey(`${bankId}:${targetChapter}::${nextOffset}`);
     setDeepLinkedQuestion(direct);
     const resolvedId = questionId ?? page.items[0]?.id ?? null;
     setSelectedQuestionId(resolvedId);
@@ -990,6 +1012,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     setOffset(nextOffset);
     setQuestions(page.items);
     setTotalQuestions(page.total);
+    setLoadedQuestionsPageKey(`${bankId}:${chapterFilter}:${issueFilter}:${nextOffset}`);
     setDeepLinkedQuestion(null);
     setSelectedQuestionId((prev) => {
       if (prev && page.items.some((q) => q.id === prev)) return prev;
@@ -1609,6 +1632,17 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                 <div>
                   <h2>Ảnh từ tài liệu</h2>
                 </div>
+                {imageJobs.length > 0 && imageImportId && (
+                  <button
+                    type="button"
+                    className="btn"
+                    title="Tải lại trạng thái và phiên bản"
+                    onClick={() => setImageReloadEpoch((n) => n + 1)}
+                  >
+                    <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
+                    Tải lại
+                  </button>
+                )}
               </div>
               {imageJobs.length > 0 ? (
                 <>
@@ -1632,6 +1666,8 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                       dirty={editorDirty}
                       initialRegionTarget={pendingRegionTarget}
                       hideHeading
+                      externalEpoch={imageReloadEpoch}
+                      hideReloadButton
                     />
                   )}
                 </>
@@ -1902,7 +1938,17 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                 </div>
               </div>
             ) : (
-              <div className="q-stream">
+              <motion.div
+                key={loadedQuestionsPageKey}
+                className="q-stream"
+                initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={
+                  reducedMotion
+                    ? { duration: 0 }
+                    : { duration: 0.22, ease: BANK_CONTENT_EASE }
+                }
+              >
                 {visibleQuestions.map((q, idx) => {
                   const listIdx = questions.indexOf(q);
                   const displayNumber = q.bank_position ?? offset + (listIdx >= 0 ? listIdx : idx) + 1;
@@ -2045,62 +2091,69 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                   </article>
                   );
                 })}
-              </div>
+              </motion.div>
             )}
             </div>
 
             {totalQuestions > PAGE_SIZE && (
-              <LayoutGroup id="review-pagination">
-                <nav className="pagination" aria-label="Phân trang câu hỏi">
-                  <button
-                    type="button"
-                    disabled={offset === 0}
-                    aria-label="Trang trước"
-                    onClick={() => {
-                      if (mayDiscard() && !structurePending) {
-                        setOffset((o) => Math.max(0, o - PAGE_SIZE));
-                      }
-                    }}
-                  >
-                    <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
+              <nav
+                ref={paginationNavRef}
+                className="pagination"
+                aria-label="Phân trang câu hỏi"
+              >
+                <button
+                  type="button"
+                  disabled={offset === 0}
+                  aria-label="Trang trước"
+                  onClick={() => {
+                    if (mayDiscard() && !structurePending && offset > 0) {
+                      captureQuestionAnchor();
+                      setOffset((o) => Math.max(0, o - PAGE_SIZE));
+                    }
+                  }}
+                >
+                  <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+                {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => {
+                  const targetOffset = (pageNum - 1) * PAGE_SIZE;
+                  return (
                     <button
                       key={pageNum}
                       type="button"
                       aria-current={pageNum === currentPage ? 'page' : undefined}
                       aria-label={`Trang ${pageNum}`}
                       onClick={() => {
-                        if (mayDiscard() && !structurePending) {
-                          setOffset((pageNum - 1) * PAGE_SIZE);
+                        if (mayDiscard() && !structurePending && targetOffset !== offset) {
+                          captureQuestionAnchor();
+                          setOffset(targetOffset);
                         }
                       }}
                     >
                       {pageNum === currentPage && (
-                        <motion.span
-                          layoutId="review-pagination-active"
-                          className="pagination-active-bg"
-                          transition={segTransition}
-                          aria-hidden="true"
-                        />
+                        <span className="pagination-active-bg" aria-hidden="true" />
                       )}
                       <span className="pagination-label">{pageNum}</span>
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    disabled={offset + PAGE_SIZE >= totalQuestions}
-                    aria-label="Trang sau"
-                    onClick={() => {
-                      if (mayDiscard() && !structurePending) {
-                        setOffset((o) => o + PAGE_SIZE);
-                      }
-                    }}
-                  >
-                    <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                </nav>
-              </LayoutGroup>
+                  );
+                })}
+                <button
+                  type="button"
+                  disabled={offset + PAGE_SIZE >= totalQuestions}
+                  aria-label="Trang sau"
+                  onClick={() => {
+                    if (
+                      mayDiscard() &&
+                      !structurePending &&
+                      offset + PAGE_SIZE < totalQuestions
+                    ) {
+                      captureQuestionAnchor();
+                      setOffset((o) => o + PAGE_SIZE);
+                    }
+                  }}
+                >
+                  <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </nav>
             )}
           </motion.div>
         )}
@@ -2620,26 +2673,28 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                     >
                       Chèn sau
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={structurePending || index === 0}
-                      aria-label={`Đưa chương ${chapter.title} lên`}
-                      onClick={() => void moveChapter(chapter, 'up')}
-                    >
-                      <ArrowUp size={16} strokeWidth={1.75} aria-hidden="true" />
-                      Lên
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={structurePending || index + 1 === bank.chapters.length}
-                      aria-label={`Đưa chương ${chapter.title} xuống`}
-                      onClick={() => void moveChapter(chapter, 'down')}
-                    >
-                      <ArrowDown size={16} strokeWidth={1.75} aria-hidden="true" />
-                      Xuống
-                    </button>
+                    <span className="chapter-edit-move">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={structurePending || index === 0}
+                        aria-label={`Đưa chương ${chapter.title} lên`}
+                        onClick={() => void moveChapter(chapter, 'up')}
+                      >
+                        <ArrowUp size={16} strokeWidth={1.75} aria-hidden="true" />
+                        Lên
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={structurePending || index + 1 === bank.chapters.length}
+                        aria-label={`Đưa chương ${chapter.title} xuống`}
+                        onClick={() => void moveChapter(chapter, 'down')}
+                      >
+                        <ArrowDown size={16} strokeWidth={1.75} aria-hidden="true" />
+                        Xuống
+                      </button>
+                    </span>
                     <button
                       type="button"
                       className="btn btn-sm btn-danger chapter-edit-delete"

@@ -1,10 +1,11 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
-import { useEffect, useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl } from '../../api/baseUrl';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
 import Select from '../../components/Select';
+import { useHorizontalPaginationPill } from '../../lib/useHorizontalPaginationPill';
 import { buildPageSlots } from './BankList';
 import { formatBlockKind } from './issueLabels';
 import { TextRuns } from './TextRuns';
@@ -25,16 +26,15 @@ export default function SourcePanel({
   activeSourceRefs = [],
 }: SourcePanelProps) {
   const reducedMotion = useReducedMotion();
-  const segTransition = {
-    duration: reducedMotion ? 0 : 0.22,
-    ease: [0.22, 1, 0.36, 1] as const,
-  };
   const preferredDocId = activeSourceRefs[0]?.document_id ?? sources[0]?.id ?? '';
   const [selectedDocId, setSelectedDocId] = useState<string>(preferredDocId);
   const [page, setPage] = useState<number>(activeSourceRefs[0]?.page ?? 1);
   const [blocks, setBlocks] = useState<SourceBlock[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const paginationNavRef = useRef<HTMLElement>(null);
+
+  useHorizontalPaginationPill(paginationNavRef, page, Boolean(reducedMotion));
 
   useEffect(() => {
     if (activeSourceRefs[0]?.document_id) {
@@ -125,55 +125,49 @@ export default function SourcePanel({
           {currentSource?.kind === 'pdf' ? (
             <div className="stack-sm">
               {pageCount && pageCount > 1 ? (
-                <LayoutGroup id={`source-pagination-${currentSource.id}`}>
-                  <nav
-                    className="pagination source-pagination"
-                    data-long={String(pageCount > 7)}
-                    aria-label="Phân trang tài liệu nguồn"
+                <nav
+                  ref={paginationNavRef}
+                  className="pagination source-pagination"
+                  data-long={String(pageCount > 7)}
+                  aria-label="Phân trang tài liệu nguồn"
+                >
+                  <button
+                    type="button"
+                    disabled={page <= 1}
+                    aria-label="Trang trước"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
                   >
-                    <button
-                      type="button"
-                      disabled={page <= 1}
-                      aria-label="Trang trước"
-                      onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    >
-                      <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                    {pageSlots.map((slot, idx) =>
-                      slot === '…' ? (
-                        <span key={`dots-${idx}`} className="dots" aria-hidden="true">
-                          …
-                        </span>
-                      ) : (
-                        <button
-                          key={slot}
-                          type="button"
-                          aria-current={slot === page ? 'page' : undefined}
-                          aria-label={`Trang ${slot}`}
-                          onClick={() => setPage(slot)}
-                        >
-                          {slot === page && (
-                            <motion.span
-                              layoutId={`source-pagination-active-${currentSource.id}`}
-                              className="pagination-active-bg"
-                              transition={segTransition}
-                              aria-hidden="true"
-                            />
-                          )}
-                          <span className="pagination-label">{slot}</span>
-                        </button>
-                      ),
-                    )}
-                    <button
-                      type="button"
-                      disabled={page >= pageCount}
-                      aria-label="Trang sau"
-                      onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
-                    >
-                      <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                  </nav>
-                </LayoutGroup>
+                    <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  {pageSlots.map((slot, idx) =>
+                    slot === '…' ? (
+                      <span key={`dots-${idx}`} className="dots" aria-hidden="true">
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={slot}
+                        type="button"
+                        aria-current={slot === page ? 'page' : undefined}
+                        aria-label={`Trang ${slot}`}
+                        onClick={() => setPage(slot)}
+                      >
+                        {slot === page && (
+                          <span className="pagination-active-bg" aria-hidden="true" />
+                        )}
+                        <span className="pagination-label">{slot}</span>
+                      </button>
+                    ),
+                  )}
+                  <button
+                    type="button"
+                    disabled={page >= pageCount}
+                    aria-label="Trang sau"
+                    onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+                  >
+                    <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </nav>
               ) : !pageCount ? (
                 <div className="row-between">
                   <button
@@ -198,11 +192,22 @@ export default function SourcePanel({
                   </button>
                 </div>
               ) : null}
-              <img
-                src={apiUrl(`/api/v1/sources/${currentSource.id}/pages/${page}.png`)}
-                alt={`Trang ${page} của ${currentSource.filename}`}
-                className="source-page-img"
-              />
+              <motion.div
+                key={`${currentSource.id}-${page}`}
+                initial={reducedMotion ? false : { opacity: 0.35 }}
+                animate={{ opacity: 1 }}
+                transition={
+                  reducedMotion
+                    ? { duration: 0 }
+                    : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                }
+              >
+                <img
+                  src={apiUrl(`/api/v1/sources/${currentSource.id}/pages/${page}.png`)}
+                  alt={`Trang ${page} của ${currentSource.filename}`}
+                  className="source-page-img"
+                />
+              </motion.div>
             </div>
           ) : (
             <div className="stack-sm">

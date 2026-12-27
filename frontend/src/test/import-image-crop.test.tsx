@@ -504,6 +504,149 @@ test('PdfRegionPicker zoom controls scale page and keep pointer selection accura
   expect(reset).toBeDisabled();
 });
 
+test('PdfRegionPicker right-click drag pans viewport without modifying bbox and prevents context menu', () => {
+  const { container } = render(
+    <PdfRegionPicker
+      importId="job"
+      documentId="doc"
+      pages={[{ page: 1, width: 400, height: 500 }]}
+      disabled={false}
+      onCreated={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByText('Chọn vùng hình trên PDF'));
+
+  const viewport = container.querySelector('.pdf-region-viewport') as HTMLDivElement;
+  const stage = container.querySelector('.pdf-region-page') as HTMLDivElement;
+  viewport.scrollLeft = 50;
+  viewport.scrollTop = 60;
+
+  vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    width: 400,
+    height: 500,
+    right: 400,
+    bottom: 500,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+  const setCapture = vi.fn();
+  const hasCapture = vi.fn(() => true);
+  const releaseCapture = vi.fn();
+  Object.defineProperty(stage, 'setPointerCapture', { value: setCapture, configurable: true });
+  Object.defineProperty(stage, 'hasPointerCapture', { value: hasCapture, configurable: true });
+  Object.defineProperty(stage, 'releasePointerCapture', { value: releaseCapture, configurable: true });
+
+  // Establish an initial bbox with left-click
+  fireEvent.change(screen.getByLabelText('Trái (pt)'), { target: { value: '20' } });
+  fireEvent.change(screen.getByLabelText('Trên (pt)'), { target: { value: '30' } });
+  fireEvent.change(screen.getByLabelText('Phải (pt)'), { target: { value: '120' } });
+  fireEvent.change(screen.getByLabelText('Dưới (pt)'), { target: { value: '130' } });
+
+  // Right-click context menu must be prevented
+  const contextMenuNotPrevented = fireEvent.contextMenu(stage);
+  expect(contextMenuNotPrevented).toBe(false);
+
+  // Right-click drag pans viewport and toggles is-panning
+  fireEvent.pointerDown(stage, { pointerType: 'mouse', button: 2, clientX: 200, clientY: 220, pointerId: 10 });
+  expect(stage).toHaveClass('is-panning');
+  expect(setCapture).toHaveBeenCalledWith(10);
+
+  fireEvent.pointerMove(stage, { pointerType: 'mouse', button: 2, clientX: 160, clientY: 190, pointerId: 10 });
+  expect(viewport.scrollLeft).toBe(90);
+  expect(viewport.scrollTop).toBe(90);
+
+  // bbox stays unchanged
+  expect(screen.getByLabelText('Trái (pt)')).toHaveValue(20);
+  expect(screen.getByLabelText('Trên (pt)')).toHaveValue(30);
+  expect(screen.getByLabelText('Phải (pt)')).toHaveValue(120);
+  expect(screen.getByLabelText('Dưới (pt)')).toHaveValue(130);
+
+  fireEvent.pointerUp(stage, { pointerType: 'mouse', button: 2, clientX: 160, clientY: 190, pointerId: 10 });
+  expect(stage).not.toHaveClass('is-panning');
+  expect(releaseCapture).toHaveBeenCalledWith(10);
+
+  // Moving after pointerUp does not keep panning
+  fireEvent.pointerMove(stage, { pointerType: 'mouse', button: 2, clientX: 100, clientY: 100, pointerId: 10 });
+  expect(viewport.scrollLeft).toBe(90);
+  expect(viewport.scrollTop).toBe(90);
+});
+
+test('PdfRegionPicker two-finger touch cancels selection, pinches to zoom, pans viewport, and avoids stray box on lift', () => {
+  const { container } = render(
+    <PdfRegionPicker
+      importId="job"
+      documentId="doc"
+      pages={[{ page: 1, width: 400, height: 500 }]}
+      disabled={false}
+      onCreated={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByText('Chọn vùng hình trên PDF'));
+
+  const viewport = container.querySelector('.pdf-region-viewport') as HTMLDivElement;
+  const stage = container.querySelector('.pdf-region-page') as HTMLDivElement;
+  viewport.scrollLeft = 40;
+  viewport.scrollTop = 50;
+
+  vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    width: 400,
+    height: 500,
+    right: 400,
+    bottom: 500,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+
+  // Start with a valid bbox
+  fireEvent.change(screen.getByLabelText('Trái (pt)'), { target: { value: '10' } });
+  fireEvent.change(screen.getByLabelText('Trên (pt)'), { target: { value: '20' } });
+  fireEvent.change(screen.getByLabelText('Phải (pt)'), { target: { value: '100' } });
+  fireEvent.change(screen.getByLabelText('Dưới (pt)'), { target: { value: '120' } });
+
+  // First finger touches down and begins selecting
+  fireEvent.pointerDown(stage, { pointerType: 'touch', clientX: 100, clientY: 100, pointerId: 1 });
+  fireEvent.pointerMove(stage, { pointerType: 'touch', clientX: 150, clientY: 150, pointerId: 1 });
+  expect(screen.getByLabelText('Trái (pt)')).toHaveValue(100);
+  expect(screen.getByLabelText('Phải (pt)')).toHaveValue(150);
+
+  // Second finger touches down (distance = 100, midpoint = (200, 150)) -> cancels selection & restores bbox
+  fireEvent.pointerDown(stage, { pointerType: 'touch', clientX: 250, clientY: 150, pointerId: 2 });
+  expect(stage).toHaveClass('is-panning');
+  expect(screen.getByLabelText('Trái (pt)')).toHaveValue(10);
+  expect(screen.getByLabelText('Trên (pt)')).toHaveValue(20);
+  expect(screen.getByLabelText('Phải (pt)')).toHaveValue(100);
+  expect(screen.getByLabelText('Dưới (pt)')).toHaveValue(120);
+
+  // Spread fingers to 150px distance (1.5x zoom -> 150%) and shift midpoint by (-20, -10)
+  // Finger 1: (150, 150) -> (105, 140), Finger 2: (250, 150) -> (255, 140)
+  // New midpoint: (180, 140), delta = (-20, -10) -> scrollLeft = 60, scrollTop = 60
+  fireEvent.pointerMove(stage, { pointerType: 'touch', clientX: 105, clientY: 140, pointerId: 1 });
+  fireEvent.pointerMove(stage, { pointerType: 'touch', clientX: 255, clientY: 140, pointerId: 2 });
+
+  expect(screen.getByText('150%')).toBeInTheDocument();
+  expect(stage.style.width).toBe('150%');
+  expect(viewport.scrollLeft).toBe(60);
+  expect(viewport.scrollTop).toBe(60);
+
+  // Lift one finger -> exits panning, moving remaining finger must NOT draw a stray bbox
+  fireEvent.pointerUp(stage, { pointerType: 'touch', clientX: 255, clientY: 140, pointerId: 2 });
+  expect(stage).not.toHaveClass('is-panning');
+  fireEvent.pointerMove(stage, { pointerType: 'touch', clientX: 300, clientY: 300, pointerId: 1 });
+  expect(screen.getByLabelText('Trái (pt)')).toHaveValue(10);
+  expect(screen.getByLabelText('Trên (pt)')).toHaveValue(20);
+  expect(screen.getByLabelText('Phải (pt)')).toHaveValue(100);
+  expect(screen.getByLabelText('Dưới (pt)')).toHaveValue(120);
+
+  // Lift final finger
+  fireEvent.pointerUp(stage, { pointerType: 'touch', clientX: 300, clientY: 300, pointerId: 1 });
+});
+
 test('ReviewWorkspace "Đã kiểm tra" button removes pdf_complex_math_suspected via PUT and hides warning banner', async () => {
   const bankId = '11111111-1111-1111-1111-111111111111';
   const chapterId = '22222222-2222-2222-2222-222222222221';

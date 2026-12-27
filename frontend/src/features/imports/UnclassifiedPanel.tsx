@@ -143,17 +143,15 @@ export default function UnclassifiedPanel({
   return (
     <section className="surface stack" aria-label="Khối chưa phân loại">
       <div className="section-head" style={{ margin: 0 }}>
-        <div>
-          <h2>Khối chưa phân loại ({total})</h2>
-          <p className="muted" style={{ margin: 0 }}>
-            Chọn các khối thuộc một câu, rồi chọn chương để tạo câu hỏi mới.
-          </p>
-        </div>
+        <h2>Khối chưa phân loại ({total})</h2>
         <button type="button" className="btn btn-sm" onClick={() => void loadBlocks()}>
           <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
           Tải lại
         </button>
       </div>
+      <p className="muted" style={{ margin: 0 }}>
+        Chọn các khối để tạo câu hỏi mới.
+      </p>
 
       {error && (
         <div role="alert" className="alert">

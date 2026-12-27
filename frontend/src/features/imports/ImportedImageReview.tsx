@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Crop, RefreshCw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Crop, RefreshCw } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
 import { apiUrl } from '../../api/baseUrl';
 import { api, ApiError, createRequestId } from '../../api/client';
 import type { components } from '../../api/types';
 import ImageLightboxModal from '../../components/ImageLightboxModal';
 import Select from '../../components/Select';
+import { useHorizontalPaginationPill } from '../../lib/useHorizontalPaginationPill';
+import { usePaginationAnchor } from '../../lib/usePaginationAnchor';
+import { buildPageSlots } from '../library/BankList';
 import { formatImportErrorCode } from '../library/issueLabels';
 import PdfRegionPicker, { type PdfRegionTarget } from './PdfRegionPicker';
 
@@ -14,6 +18,9 @@ type Candidate = components['schemas']['ImageCandidateView'];
 type Question = components['schemas']['QuestionDraft'];
 type Target = components['schemas']['ImageResolutionTarget'];
 type Action = components['schemas']['ImageResolution'];
+
+const IMAGE_PAGE_SIZE = 10;
+const QUESTION_PAGE_SIZE = 50;
 
 const labels: Record<string, string> = {
   pending: 'Chờ kiểm tra',
@@ -35,16 +42,24 @@ export default function ImportedImageReview({
   dirty = false,
   initialRegionTarget = null,
   hideHeading = false,
+  externalEpoch = 0,
+  hideReloadButton = false,
 }: {
   bankId: string;
   importId: string;
   dirty?: boolean;
   initialRegionTarget?: PdfRegionTarget | null;
   hideHeading?: boolean;
+  externalEpoch?: number;
+  hideReloadButton?: boolean;
 }) {
+  const prefersReduced = useReducedMotion();
   const [page, setPage] = useState<Page | null>(null);
   const [state, setState] = useState('');
   const [offset, setOffset] = useState(0);
+  const [loadedImageOffset, setLoadedImageOffset] = useState(0);
+  const [loadedImageState, setLoadedImageState] = useState('');
+  const [imagePageLoading, setImagePageLoading] = useState(false);
   const [questionOffset, setQuestionOffset] = useState(0);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [total, setTotal] = useState(0);
@@ -54,6 +69,21 @@ export default function ImportedImageReview({
   const [regionTarget, setRegionTarget] = useState<PdfRegionTarget | null>(initialRegionTarget);
   const request = useRef<{ payload: string; id: string } | null>(null);
   const inFlight = useRef(false);
+  const paginationBarRef = useRef<HTMLDivElement>(null);
+  const imagePaginationNavRef = useRef<HTMLElement>(null);
+  const questionPaginationNavRef = useRef<HTMLElement>(null);
+
+  const loadedImagePageKey = `${importId}:${loadedImageState}:${loadedImageOffset}`;
+  const isImagePagePending =
+    imagePageLoading &&
+    page !== null &&
+    loadedImagePageKey !== `${importId}:${state}:${offset}`;
+
+  const { captureAnchor: captureImageAnchor } = usePaginationAnchor({
+    navRef: paginationBarRef,
+    dataKey: loadedImagePageKey,
+    resetKey: `${importId}:${state}`,
+  });
 
   useEffect(() => {
     if (initialRegionTarget) {
@@ -69,17 +99,25 @@ export default function ImportedImageReview({
 
   useEffect(() => {
     let active = true;
+    setImagePageLoading(true);
     void load()
       .then((data) => {
-        if (active) setPage(data);
+        if (active) {
+          setPage(data);
+          setLoadedImageOffset(offset);
+          setLoadedImageState(state);
+        }
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Không thể tải ảnh từ tài liệu.');
+      })
+      .finally(() => {
+        if (active) setImagePageLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [load, epoch]);
+  }, [load, epoch, externalEpoch, offset, state]);
 
   useEffect(() => {
     let active = true;
@@ -98,7 +136,7 @@ export default function ImportedImageReview({
     return () => {
       active = false;
     };
-  }, [bankId, questionOffset, epoch]);
+  }, [bankId, questionOffset, epoch, externalEpoch]);
 
   async function resolve(action: Action) {
     if (!page || inFlight.current || dirty) return;
@@ -158,6 +196,39 @@ export default function ImportedImageReview({
     }
   }
 
+  const totalImagePages = page ? Math.max(1, Math.ceil(page.total / IMAGE_PAGE_SIZE)) : 1;
+  const currentImagePage = Math.floor(offset / IMAGE_PAGE_SIZE) + 1;
+  const imagePageSlots = buildPageSlots(currentImagePage, totalImagePages);
+  const imageStart = page && page.total > 0 ? offset + 1 : 0;
+  const imageEnd = page ? Math.min(offset + IMAGE_PAGE_SIZE, page.total) : 0;
+
+  const totalQuestionPages = Math.max(1, Math.ceil(total / QUESTION_PAGE_SIZE));
+  const currentQuestionPage = Math.floor(questionOffset / QUESTION_PAGE_SIZE) + 1;
+  const questionPageSlots = buildPageSlots(currentQuestionPage, totalQuestionPages);
+  const questionStart = total > 0 ? questionOffset + 1 : 0;
+  const questionEnd = Math.min(questionOffset + QUESTION_PAGE_SIZE, total);
+
+  useHorizontalPaginationPill(imagePaginationNavRef, currentImagePage, Boolean(prefersReduced));
+  useHorizontalPaginationPill(
+    questionPaginationNavRef,
+    currentQuestionPage,
+    Boolean(prefersReduced),
+  );
+
+  const reloadButton = (
+    <button
+      type="button"
+      className="btn"
+      disabled={pending}
+      title="Tải lại trạng thái và phiên bản"
+      style={hideHeading ? { marginLeft: 'auto' } : undefined}
+      onClick={() => setEpoch((e) => e + 1)}
+    >
+      <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
+      Tải lại
+    </button>
+  );
+
   return (
     <section className="stack" aria-label="Ảnh từ tài liệu">
       {!hideHeading && (
@@ -165,6 +236,7 @@ export default function ImportedImageReview({
           <div>
             <h2>Ảnh từ tài liệu</h2>
           </div>
+          {!hideReloadButton && reloadButton}
         </div>
       )}
 
@@ -198,16 +270,7 @@ export default function ImportedImageReview({
             ]}
           />
         </label>
-        <button
-          type="button"
-          className="btn"
-          disabled={pending}
-          title="Tải lại trạng thái và phiên bản"
-          onClick={() => setEpoch((e) => e + 1)}
-        >
-          <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-          Tải lại
-        </button>
+        {hideHeading && !hideReloadButton && reloadButton}
       </div>
 
       {page && (
@@ -251,71 +314,164 @@ export default function ImportedImageReview({
             }
           />
 
-          {page.items.length > 0 ? (
-            <div className="surface">
-              {page.items.map((candidate) => (
-                <CandidateCard
-                  key={candidate.id}
-                  candidate={candidate}
-                  questions={questions}
-                  disabled={pending || dirty}
-                  onResolve={resolve}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="surface">
-              <p className="muted" style={{ margin: 0 }}>
-                Không có ảnh ở trạng thái này.
-              </p>
-            </div>
-          )}
+          <div className="image-review-list">
+            {page.items.length > 0 ? (
+              <motion.div
+                key={loadedImagePageKey}
+                className="surface"
+                initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: isImagePagePending ? 0.65 : 1, y: 0 }}
+                transition={
+                  prefersReduced
+                    ? { duration: 0 }
+                    : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
+                }
+              >
+                {page.items.map((candidate) => (
+                  <CandidateCard
+                    key={candidate.id}
+                    candidate={candidate}
+                    questions={questions}
+                    disabled={pending || dirty}
+                    onResolve={resolve}
+                  />
+                ))}
+              </motion.div>
+            ) : (
+              <motion.div
+                key={loadedImagePageKey}
+                className="surface"
+                initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: isImagePagePending ? 0.65 : 1, y: 0 }}
+                transition={
+                  prefersReduced
+                    ? { duration: 0 }
+                    : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
+                }
+              >
+                <p className="muted" style={{ margin: 0 }}>
+                  Không có ảnh ở trạng thái này.
+                </p>
+              </motion.div>
+            )}
+          </div>
 
-          <div className="row-between">
-            <div className="actions">
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={pending || offset === 0}
-                onClick={() => setOffset((n) => Math.max(0, n - 10))}
+          <div ref={paginationBarRef} className="image-review-pagination-bar">
+            <span className="tabular field-hint">
+              Ảnh {imageStart}–{imageEnd} / {page.total}
+            </span>
+            {totalImagePages > 1 ? (
+              <nav
+                ref={imagePaginationNavRef}
+                className="pagination image-review-pagination"
+                aria-label="Phân trang ảnh tài liệu"
               >
-                Ảnh trước
-              </button>
-              <span className="tabular field-hint">
-                {page.total === 0 ? 0 : offset + 1}–{Math.min(offset + 10, page.total)} /{' '}
-                {page.total}
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={pending || offset + 10 >= page.total}
-                onClick={() => setOffset((n) => n + 10)}
-              >
-                Ảnh tiếp
-              </button>
-            </div>
+                <button
+                  type="button"
+                  disabled={pending || currentImagePage <= 1}
+                  aria-label="Ảnh trước"
+                  onClick={() => {
+                    if (currentImagePage > 1) {
+                      captureImageAnchor();
+                      setOffset((n) => Math.max(0, n - IMAGE_PAGE_SIZE));
+                    }
+                  }}
+                >
+                  <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+                {imagePageSlots.map((slot, idx) =>
+                  slot === '…' ? (
+                    <span key={`img-dots-${idx}`} className="dots" aria-hidden="true">
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={pending}
+                      aria-current={slot === currentImagePage ? 'page' : undefined}
+                      aria-label={`Trang ảnh ${slot}`}
+                      onClick={() => {
+                        const nextOffset = (slot - 1) * IMAGE_PAGE_SIZE;
+                        if (nextOffset !== offset) {
+                          captureImageAnchor();
+                          setOffset(nextOffset);
+                        }
+                      }}
+                    >
+                      {slot === currentImagePage && (
+                        <span className="pagination-active-bg" aria-hidden="true" />
+                      )}
+                      <span className="pagination-label">{slot}</span>
+                    </button>
+                  ),
+                )}
+                <button
+                  type="button"
+                  disabled={pending || currentImagePage >= totalImagePages}
+                  aria-label="Ảnh tiếp"
+                  onClick={() => {
+                    if (currentImagePage < totalImagePages) {
+                      captureImageAnchor();
+                      setOffset((n) => n + IMAGE_PAGE_SIZE);
+                    }
+                  }}
+                >
+                  <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </nav>
+            ) : (
+              <span className="image-review-pagination-spacer" aria-hidden="true" />
+            )}
 
-            <div className="actions" aria-label="Phân trang câu hỏi đích">
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={questionOffset === 0}
-                onClick={() => setQuestionOffset((n) => Math.max(0, n - 50))}
-              >
-                Câu trước
-              </button>
+            <div className="image-review-pagination-group">
               <span className="tabular field-hint">
-                {total === 0 ? 0 : questionOffset + 1}–{Math.min(questionOffset + 50, total)} /{' '}
-                {total} câu
+                Câu hỏi đích: {questionStart}–{questionEnd} / {total}
               </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={questionOffset + 50 >= total}
-                onClick={() => setQuestionOffset((n) => n + 50)}
-              >
-                Câu tiếp
-              </button>
+              {totalQuestionPages > 1 && (
+                <nav
+                  ref={questionPaginationNavRef}
+                  className="pagination image-review-pagination"
+                  aria-label="Phân trang câu hỏi đích"
+                >
+                  <button
+                    type="button"
+                    disabled={currentQuestionPage <= 1}
+                    aria-label="Câu trước"
+                    onClick={() => setQuestionOffset((n) => Math.max(0, n - QUESTION_PAGE_SIZE))}
+                  >
+                    <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  {questionPageSlots.map((slot, idx) =>
+                    slot === '…' ? (
+                      <span key={`q-dots-${idx}`} className="dots" aria-hidden="true">
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={slot}
+                        type="button"
+                        aria-current={slot === currentQuestionPage ? 'page' : undefined}
+                        aria-label={`Trang câu hỏi ${slot}`}
+                        onClick={() => setQuestionOffset((slot - 1) * QUESTION_PAGE_SIZE)}
+                      >
+                        {slot === currentQuestionPage && (
+                          <span className="pagination-active-bg" aria-hidden="true" />
+                        )}
+                        <span className="pagination-label">{slot}</span>
+                      </button>
+                    ),
+                  )}
+                  <button
+                    type="button"
+                    disabled={currentQuestionPage >= totalQuestionPages}
+                    aria-label="Câu tiếp"
+                    onClick={() => setQuestionOffset((n) => n + QUESTION_PAGE_SIZE)}
+                  >
+                    <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </nav>
+              )}
             </div>
           </div>
         </>

@@ -63,6 +63,29 @@ function clampZoom(value: number): number {
   return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value));
 }
 
+interface TouchPoint {
+  clientX: number;
+  clientY: number;
+}
+
+function getTouchMetrics(touches: Map<number, TouchPoint>) {
+  const iter = touches.values();
+  const a = iter.next().value;
+  const b = iter.next().value;
+  if (!a || !b) return null;
+  return {
+    dist: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY),
+    midX: (a.clientX + b.clientX) / 2,
+    midY: (a.clientY + b.clientY) / 2,
+  };
+}
+
+function releaseCapture(el: HTMLDivElement, pointerId: number) {
+  if (el.hasPointerCapture?.(pointerId)) {
+    el.releasePointerCapture?.(pointerId);
+  }
+}
+
 export default function PdfRegionPicker({
   importId,
   documentId,
@@ -86,14 +109,35 @@ export default function PdfRegionPicker({
     return matched ? clampBbox(target.bbox, matched) : [0, 0, 0, 0];
   });
   const [zoom, setZoom] = useState(MIN_ZOOM);
+  const [panning, setPanning] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const wrapperRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const start = useRef<[number, number] | null>(null);
+  const rightPanRef = useRef<{
+    pointerId: number;
+    clientX: number;
+    clientY: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
+  const activeTouchesRef = useRef<Map<number, TouchPoint>>(new Map());
+  const pinchRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    lastMidX: number;
+    lastMidY: number;
+  } | null>(null);
+  const bboxBeforeDragRef = useRef<[number, number, number, number] | null>(null);
+  const zoomRef = useRef(zoom);
   const request = useRef<{ payload: string; id: string } | null>(null);
   const inFlight = useRef(false);
   const lastAppliedNonceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
 
   const hasPageSize = pages.some((p) => p.page === page);
   useEffect(() => {
@@ -237,35 +281,175 @@ export default function PdfRegionPicker({
 
             <div ref={viewportRef} className="pdf-region-viewport">
               <div
-                className="pdf-region-page crop-stage"
+                className={`pdf-region-page crop-stage${panning ? ' is-panning' : ''}`}
                 style={{
                   aspectRatio: `${size.width} / ${size.height}`,
                   ...(zoom > MIN_ZOOM ? { width: `${zoom}%`, maxWidth: 'none' } : undefined),
                 }}
+                onContextMenu={(e) => e.preventDefault()}
                 onPointerDown={(e) => {
                   if (pending || disabled) return;
+                  if (e.pointerType === 'touch') {
+                    activeTouchesRef.current.set(e.pointerId, {
+                      clientX: e.clientX,
+                      clientY: e.clientY,
+                    });
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    if (activeTouchesRef.current.size === 1) {
+                      bboxBeforeDragRef.current = bbox;
+                      const point = calcPointFromEvent(e, size);
+                      start.current = point;
+                      setBbox(calcBboxFromEvent(e, point, size));
+                    } else if (activeTouchesRef.current.size === 2) {
+                      if (start.current !== null) {
+                        start.current = null;
+                        if (bboxBeforeDragRef.current) {
+                          setBbox(bboxBeforeDragRef.current);
+                        }
+                      }
+                      const metrics = getTouchMetrics(activeTouchesRef.current);
+                      if (metrics) {
+                        pinchRef.current = {
+                          startDist: metrics.dist,
+                          startZoom: zoomRef.current,
+                          lastMidX: metrics.midX,
+                          lastMidY: metrics.midY,
+                        };
+                        setPanning(true);
+                      }
+                    }
+                    return;
+                  }
+                  if (e.button === 2) {
+                    e.preventDefault();
+                    const viewport = viewportRef.current;
+                    if (!viewport) return;
+                    rightPanRef.current = {
+                      pointerId: e.pointerId,
+                      clientX: e.clientX,
+                      clientY: e.clientY,
+                      scrollLeft: viewport.scrollLeft,
+                      scrollTop: viewport.scrollTop,
+                    };
+                    setPanning(true);
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    return;
+                  }
+                  if (e.button !== 0) return;
                   const point = calcPointFromEvent(e, size);
                   start.current = point;
                   setBbox(calcBboxFromEvent(e, point, size));
                   e.currentTarget.setPointerCapture?.(e.pointerId);
                 }}
                 onPointerMove={(e) => {
-                  if (!start.current || pending || disabled) return;
+                  if (pending || disabled) return;
+                  if (e.pointerType === 'touch') {
+                    if (!activeTouchesRef.current.has(e.pointerId)) return;
+                    activeTouchesRef.current.set(e.pointerId, {
+                      clientX: e.clientX,
+                      clientY: e.clientY,
+                    });
+                    if (pinchRef.current && activeTouchesRef.current.size >= 2) {
+                      const metrics = getTouchMetrics(activeTouchesRef.current);
+                      if (metrics) {
+                        const viewport = viewportRef.current;
+                        if (viewport) {
+                          viewport.scrollLeft -= metrics.midX - pinchRef.current.lastMidX;
+                          viewport.scrollTop -= metrics.midY - pinchRef.current.lastMidY;
+                        }
+                        pinchRef.current.lastMidX = metrics.midX;
+                        pinchRef.current.lastMidY = metrics.midY;
+                        if (pinchRef.current.startDist > 0) {
+                          const nextZoom = clampZoom(
+                            Math.round(
+                              pinchRef.current.startZoom *
+                                (metrics.dist / pinchRef.current.startDist),
+                            ),
+                          );
+                          zoomRef.current = nextZoom;
+                          setZoom(nextZoom);
+                        }
+                      }
+                      return;
+                    }
+                    if (start.current && activeTouchesRef.current.size === 1) {
+                      setBbox(calcBboxFromEvent(e, start.current, size));
+                    }
+                    return;
+                  }
+                  if (rightPanRef.current && rightPanRef.current.pointerId === e.pointerId) {
+                    const viewport = viewportRef.current;
+                    if (viewport) {
+                      viewport.scrollLeft =
+                        rightPanRef.current.scrollLeft - (e.clientX - rightPanRef.current.clientX);
+                      viewport.scrollTop =
+                        rightPanRef.current.scrollTop - (e.clientY - rightPanRef.current.clientY);
+                    }
+                    return;
+                  }
+                  if (!start.current) return;
                   setBbox(calcBboxFromEvent(e, start.current, size));
                 }}
                 onPointerUp={(e) => {
+                  if (e.pointerType === 'touch') {
+                    const wasTracked = activeTouchesRef.current.delete(e.pointerId);
+                    releaseCapture(e.currentTarget, e.pointerId);
+                    if (!wasTracked) return;
+                    if (pinchRef.current) {
+                      if (activeTouchesRef.current.size < 2) {
+                        pinchRef.current = null;
+                        setPanning(false);
+                      }
+                      if (activeTouchesRef.current.size === 0) {
+                        bboxBeforeDragRef.current = null;
+                      }
+                      return;
+                    }
+                    if (start.current && activeTouchesRef.current.size === 0) {
+                      setBbox(calcBboxFromEvent(e, start.current, size));
+                      start.current = null;
+                      bboxBeforeDragRef.current = null;
+                    }
+                    return;
+                  }
+                  if (rightPanRef.current && rightPanRef.current.pointerId === e.pointerId) {
+                    rightPanRef.current = null;
+                    setPanning(false);
+                    releaseCapture(e.currentTarget, e.pointerId);
+                    return;
+                  }
                   if (!start.current) return;
                   setBbox(calcBboxFromEvent(e, start.current, size));
                   start.current = null;
-                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                    e.currentTarget.releasePointerCapture?.(e.pointerId);
-                  }
+                  releaseCapture(e.currentTarget, e.pointerId);
                 }}
                 onPointerCancel={(e) => {
-                  start.current = null;
-                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                    e.currentTarget.releasePointerCapture?.(e.pointerId);
+                  if (e.pointerType === 'touch') {
+                    activeTouchesRef.current.delete(e.pointerId);
+                    releaseCapture(e.currentTarget, e.pointerId);
+                    if (pinchRef.current && activeTouchesRef.current.size < 2) {
+                      pinchRef.current = null;
+                      setPanning(false);
+                    }
+                    if (start.current) {
+                      start.current = null;
+                      if (bboxBeforeDragRef.current) {
+                        setBbox(bboxBeforeDragRef.current);
+                      }
+                    }
+                    if (activeTouchesRef.current.size === 0) {
+                      bboxBeforeDragRef.current = null;
+                    }
+                    return;
                   }
+                  if (rightPanRef.current && rightPanRef.current.pointerId === e.pointerId) {
+                    rightPanRef.current = null;
+                    setPanning(false);
+                    releaseCapture(e.currentTarget, e.pointerId);
+                    return;
+                  }
+                  start.current = null;
+                  releaseCapture(e.currentTarget, e.pointerId);
                 }}
               >
                 <img

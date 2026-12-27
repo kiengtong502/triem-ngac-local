@@ -802,6 +802,11 @@ input[type='radio'] {
   margin: 24px 0 16px;
 }
 
+.section-head .btn {
+  white-space: nowrap;
+  flex: none;
+}
+
 .surface {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -3283,9 +3288,11 @@ input[type='radio'] {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   position: relative;
+  overflow-anchor: none;
 }
 
 .bank-item {
+  position: relative;
   padding: 20px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -3354,12 +3361,30 @@ input[type='radio'] {
   font-size: 13px;
   line-height: 1.5;
   color: var(--text-2);
+  min-width: 0;
 }
 
 .bank-item .bank-meta {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  min-height: 24px;
+}
+
+.bank-issue-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bank-collection[data-view='grid'] .bank-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.5;
+  min-height: calc(2 * 1.5em);
 }
 
 .bank-item .actions {
@@ -3405,11 +3430,26 @@ input[type='radio'] {
   margin: 0;
 }
 
+.bank-collection[data-view='list'] .bank-title-line {
+  align-items: center;
+}
+
 .bank-collection[data-view='list'] .bank-name {
   font-size: 14px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .bank-collection[data-view='list'] .bank-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 24px;
   font-size: 13px;
   line-height: 1.45;
 }
@@ -4284,6 +4324,11 @@ details.advanced[open] summary {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  overflow-anchor: none;
+}
+
+.image-review-list {
+  overflow-anchor: none;
 }
 
 .q-doc-card {
@@ -4294,6 +4339,8 @@ details.advanced[open] summary {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
+  max-width: 100%;
   transition:
     border-color 220ms var(--ease),
     background-color 220ms var(--ease),
@@ -4317,6 +4364,8 @@ details.advanced[open] summary {
   font-size: 15px;
   font-weight: 500;
   line-height: 1.8;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .q-num {
@@ -4344,6 +4393,14 @@ details.advanced[open] summary {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.q-choice-pill > :not(.choice-key):not(svg) {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .q-choice-pill .choice-key {
@@ -4852,6 +4909,14 @@ details.advanced[open] summary {
 
 .chapter-edit-actions .btn {
   white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.chapter-edit-move {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
   flex: 0 0 auto;
 }
 
@@ -6283,9 +6348,11 @@ li.attempt-choice {
 
 .question-image {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: 8px;
   margin: 0;
+  width: fit-content;
   min-width: 0;
   max-width: 100%;
 }
@@ -6301,8 +6368,12 @@ li.attempt-choice {
 }
 
 .question-image-frame {
-  display: inline-block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
   max-width: 100%;
+  box-sizing: border-box;
   padding: 12px;
   background: var(--paper);
   border: 1px solid var(--border);
@@ -6327,6 +6398,10 @@ li.attempt-choice {
 }
 
 .question-image img {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
   max-height: min(480px, 65vh);
 }
 
@@ -6989,6 +7064,44 @@ li.attempt-choice {
   border-radius: var(--r-md);
 }
 
+.image-review-pagination-bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px 16px;
+}
+
+.image-review-pagination-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-self: end;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.pagination.image-review-pagination {
+  margin-top: 0;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 767px) {
+  .image-review-pagination-bar {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .image-review-pagination-spacer {
+    display: none;
+  }
+
+  .image-review-pagination-group {
+    justify-self: auto;
+  }
+}
+
 .import-image-card {
   overflow-wrap: anywhere;
 }
@@ -7062,6 +7175,10 @@ li.attempt-choice {
   cursor: crosshair;
   touch-action: none;
   user-select: none;
+}
+
+.pdf-region-page.is-panning {
+  cursor: grabbing;
 }
 
 .pdf-region-page img {
@@ -7286,6 +7403,10 @@ li.attempt-choice {
 
   h1 {
     font-size: 24px;
+  }
+
+  .section-head h2 {
+    font-size: 17px;
   }
 
   .home-hero-band {
@@ -7538,44 +7659,171 @@ li.attempt-choice {
     flex: 1 1 auto;
   }
 
+  .segment.u308 {
+    margin-left: auto;
+  }
+
   .u317 button.u317-s {
     padding: 0 8px;
     white-space: nowrap;
   }
 
   .bank-collection {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .bank-collection[data-view='grid'] .bank-item {
+    position: relative;
+    padding: 12px;
+    gap: 8px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .bank-collection[data-view='grid'] .bank-item.has-issues .bank-title-line {
+    padding-right: 44px;
+  }
+
+  .bank-collection[data-view='grid'] .bank-issue-badge {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    padding: 2px 6px;
+    font-size: 11px;
+    line-height: 1.3;
+    gap: 3px;
+  }
+
+  .bank-collection[data-view='grid'] .bank-issue-label {
+    display: none;
+  }
+
+  .bank-collection[data-view='grid'] .bank-symbol {
+    display: none;
+  }
+
+  .bank-collection[data-view='grid'] .bank-name {
+    font-size: 14px;
+    line-height: 1.35;
+    min-height: calc(2 * 1.35em);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .bank-collection[data-view='grid'] .bank-meta .meta {
+    font-size: 12px;
+  }
+
+  .bank-collection[data-view='grid'] .actions {
+    margin-top: auto;
+    width: 100%;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .bank-collection[data-view='grid'] .actions [data-action='exam'],
+  .bank-collection[data-view='grid'] .actions .delete-bank {
+    display: none;
+  }
+
+  .bank-collection[data-view='grid'] .actions .btn-primary {
+    flex: 1;
+    height: 34px;
+    min-height: 34px;
+    padding: 0 8px;
+    font-size: 12.5px;
+  }
+
+  .bank-collection[data-view='grid'] .actions .icon-button {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+    flex: none;
+  }
+
+  .bank-collection[data-view='list'] {
     grid-template-columns: 1fr;
-    gap: 12px;
+    gap: 8px;
   }
 
   .bank-collection[data-view='list'] .bank-item {
-    grid-template-columns: 1fr;
-    gap: 12px;
-    padding: 16px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 2px;
+    padding: 12px 14px;
   }
 
   .bank-collection[data-view='list'] .bank-symbol {
     display: none;
   }
 
+  .bank-collection[data-view='list'] .bank-title-line {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .bank-collection[data-view='list'] .bank-name {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 14.5px;
+  }
+
   .bank-collection[data-view='list'] .bank-meta {
-    grid-column: auto;
-    grid-row: auto;
+    grid-column: 1;
+    grid-row: 2;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+    min-height: 24px;
+  }
+
+  .bank-collection[data-view='list'] .bank-meta .meta {
+    font-size: 12px;
   }
 
   .bank-collection[data-view='list'] .actions {
-    width: 100%;
-    justify-content: flex-start;
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    width: auto;
+    justify-content: flex-end;
     flex-wrap: nowrap;
-    gap: 8px;
+    gap: 6px;
+    margin: 0;
   }
 
-  .bank-collection[data-view='list'] .actions [data-action='exam'] {
+  .bank-collection[data-view='list'] .actions [data-action='exam'],
+  .bank-collection[data-view='list'] .actions .delete-bank {
     display: none;
   }
 
+  .bank-collection[data-view='list'] .actions .btn-primary {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  .bank-collection[data-view='list'] .actions .icon-button {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+    flex: none;
+  }
+
   .bank-tabs {
-    gap: 4px;
+    gap: 2px;
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
@@ -7587,8 +7835,8 @@ li.attempt-choice {
 
   .bank-tabs button,
   .bank-tabs a {
-    padding: 0 12px;
-    font-size: 12.5px;
+    padding: 0 10px;
+    font-size: 12px;
     flex: none;
   }
 

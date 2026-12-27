@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowUp,
   ChevronLeft,
   ChevronRight,
@@ -28,6 +29,8 @@ import { Link, useNavigate } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
 import Modal from '../../components/Modal';
+import { useHorizontalPaginationPill } from '../../lib/useHorizontalPaginationPill';
+import { usePaginationAnchor } from '../../lib/usePaginationAnchor';
 
 type BankDetail = components['schemas']['BankDetail'];
 type BankSummary = components['schemas']['BankSummary'];
@@ -110,6 +113,7 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const suggestionHighlightRef = useRef<HTMLSpanElement>(null);
   const collectionRef = useRef<HTMLDivElement>(null);
+  const paginationNavRef = useRef<HTMLElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const popoverHighlightRef = useRef<HTMLSpanElement>(null);
 
@@ -197,6 +201,14 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
 
   const totalPages = Math.max(1, Math.ceil(filteredBanks.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
+
+  const { captureAnchor: capturePageAnchor } = usePaginationAnchor({
+    navRef: paginationNavRef,
+    dataKey: currentPage,
+    resetKey: `${query}:${sortKey}:${createdDir}:${nameDir}:${view}`,
+  });
+
+  useHorizontalPaginationPill(paginationNavRef, currentPage, Boolean(reducedMotion));
 
   useEffect(() => {
     if (page !== currentPage) {
@@ -871,11 +883,23 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
       )}
 
       {!loading && !error && filteredBanks.length > 0 && (
-        <div ref={collectionRef} id="bank-collection" className="bank-collection" data-view={view}>
-          {pagedBanks.map((bank) => (
+        <div className="bank-collection-anchor">
+          <motion.div
+            key={currentPage}
+            ref={collectionRef}
+            id="bank-collection"
+            className="bank-collection"
+            data-view={view}
+            initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={
+              reducedMotion ? { duration: 0 } : { duration: 0.22, ease: SEG_EASE }
+            }
+          >
+            {pagedBanks.map((bank) => (
             <article
               key={bank.id}
-              className={`bank-item${removingId === bank.id ? ' removing' : ''}`}
+              className={`bank-item${bank.issue_count > 0 ? ' has-issues' : ''}${removingId === bank.id ? ' removing' : ''}`}
               data-id={bank.id}
             >
               <div className="bank-title-line">
@@ -892,9 +916,17 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
                   <span className="bank-meta-count">{bank.question_count} câu hỏi</span> · phiên bản {bank.revision}
                 </span>
                 {bank.issue_count > 0 && (
-                  <div>
-                    <span className="badge badge-warn tabular">{bank.issue_count} cần kiểm tra</span>
-                  </div>
+                  <span
+                    className="badge badge-warn tabular bank-issue-badge"
+                    title={`${bank.issue_count} cần kiểm tra`}
+                    aria-label={`${bank.issue_count} cần kiểm tra`}
+                  >
+                    <AlertTriangle size={12} strokeWidth={2} aria-hidden="true" />
+                    <span>
+                      {bank.issue_count}
+                      <span className="bank-issue-label"> cần kiểm tra</span>
+                    </span>
+                  </span>
                 )}
               </div>
 
@@ -931,60 +963,70 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
               </div>
             </article>
           ))}
+          </motion.div>
         </div>
       )}
 
       {!loading && !error && totalPages > 1 && (
-        <LayoutGroup id="bank-pagination">
-          <nav
-            id="pagination"
-            className="pagination u449"
-            data-long={String(totalPages > 7)}
-            aria-label="Phân trang bộ câu hỏi"
+        <nav
+          ref={paginationNavRef}
+          id="pagination"
+          className="pagination u449"
+          data-long={String(totalPages > 7)}
+          aria-label="Phân trang bộ câu hỏi"
+        >
+          <button
+            type="button"
+            disabled={currentPage === 1}
+            aria-label="Trang trước"
+            onClick={() => {
+              if (currentPage > 1) {
+                capturePageAnchor();
+                setPage(currentPage - 1);
+              }
+            }}
           >
-            <button
-              type="button"
-              disabled={currentPage === 1}
-              aria-label="Trang trước"
-              onClick={() => setPage(currentPage - 1)}
-            >
-              <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-            {pageSlots.map((slot, idx) =>
-              slot === '…' ? (
-                <span key={`dots-${idx}`} className="dots" aria-hidden="true">
-                  …
-                </span>
-              ) : (
-                <button
-                  key={slot}
-                  type="button"
-                  aria-current={slot === currentPage ? 'page' : undefined}
-                  aria-label={`Trang ${slot}`}
-                  onClick={() => setPage(slot)}
-                >
-                  {slot === currentPage && (
-                    <motion.span
-                      layoutId="bank-pagination-active"
-                      className="pagination-active-bg"
-                      transition={segTransition}
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="pagination-label">{slot}</span>
-                </button>
-              ),
-            )}
-            <button
-              type="button"
-              disabled={currentPage === totalPages}
-              aria-label="Trang sau"
-              onClick={() => setPage(currentPage + 1)}
-            >
-              <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </nav>
-        </LayoutGroup>
+            <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          {pageSlots.map((slot, idx) =>
+            slot === '…' ? (
+              <span key={`dots-${idx}`} className="dots" aria-hidden="true">
+                …
+              </span>
+            ) : (
+              <button
+                key={slot}
+                type="button"
+                aria-current={slot === currentPage ? 'page' : undefined}
+                aria-label={`Trang ${slot}`}
+                onClick={() => {
+                  if (slot !== currentPage) {
+                    capturePageAnchor();
+                    setPage(slot);
+                  }
+                }}
+              >
+                {slot === currentPage && (
+                  <span className="pagination-active-bg" aria-hidden="true" />
+                )}
+                <span className="pagination-label">{slot}</span>
+              </button>
+            ),
+          )}
+          <button
+            type="button"
+            disabled={currentPage === totalPages}
+            aria-label="Trang sau"
+            onClick={() => {
+              if (currentPage < totalPages) {
+                capturePageAnchor();
+                setPage(currentPage + 1);
+              }
+            }}
+          >
+            <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </nav>
       )}
 
       {rowMenu && (
