@@ -12,25 +12,30 @@ Mặc định ứng dụng chạy ngoại tuyến tại `http://127.0.0.1:8100/`
 - Tạo đề theo chương, toàn kho hoặc trộn nhiều chương với 3 chế độ rút câu (`fixed`, `per_attempt`, `non_repeating`), làm bài ở chế độ tập trung (`AttemptRunner`), tự nộp khi hết giờ, làm lại các câu sai và xem thống kê theo đề, chương, câu hỏi.
 - Xem dung lượng cơ sở dữ liệu và tải bản sao lưu SQLite an toàn qua `/api/v1/system/backup` ngay trong menu Dữ liệu & Cài đặt.
 
-## Yêu cầu hệ thống
-
-- Windows 10 hoặc 11
-- Python 3.12 trở lên (đã thêm vào `PATH`)
-- Node.js 20 trở lên (khi cần build lại `frontend/dist`)
-
 ## Cài đặt và chạy nhanh
 
-### 1. Cài đặt lần đầu (`setup.bat`)
+### Cách 1: Bộ cài đặt Windows `.exe` (Khuyên dùng — không cần cài Python hay Node.js)
 
-Nhấp đúp `setup.bat` hoặc chạy `.\setup.bat` trong PowerShell. Script sẽ kiểm tra Python, tạo môi trường ảo `backend\.venv`, cài thư viện backend, sinh tệp `.env` từ [`.env.example`](.env.example) với `SESSION_SECRET` ngẫu nhiên (`DATABASE_URL=sqlite:///data/triem_ngac.db`, `AUTH_MODE=local`), build `frontend/dist` nếu chưa có và chạy `alembic upgrade head` để khởi tạo 19 bảng.
+Tải tệp **`TriemNgac-Setup-0.1.0.exe`** mới nhất tại trang [GitHub Releases](https://github.com/kiengtong502/triem-ngac-web-app/releases/latest):
 
-### 2. Khởi chạy (`start.bat`)
+1. Nhấp đúp `TriemNgac-Setup-0.1.0.exe` và bấm cài đặt như ứng dụng Windows bình thường (cài per-user vào `%LOCALAPPDATA%\Programs\TriemNgac`, không đòi quyền Admin).
+2. Mở **Triếm Ngặc** từ biểu tượng trên **Desktop** hoặc tìm `"Triếm Ngặc"` trong **Start Menu / Windows Search** — ứng dụng chạy nền không cửa sổ dòng lệnh và tự mở trên trình duyệt mặc định.
+3. Khi đóng hết các tab Triếm Ngặc trên trình duyệt (và không còn tiến trình nhập tài liệu nào đang chạy), ứng dụng tự tắt sạch cả API lẫn Worker sau ~12 giây.
+4. Toàn bộ dữ liệu ngân hàng câu hỏi (`triem_ngac.db`), ảnh và cấu hình lưu riêng tại `%LOCALAPPDATA%\TriemNgac\`, nên cài đè bản cập nhật mới không làm mất dữ liệu.
 
-Nhấp đúp `start.bat` để bật nền cả FastAPI (phục vụ API và giao diện tĩnh) lẫn Import Worker. Khi máy chủ sẵn sàng, trình duyệt tự mở địa chỉ `http://127.0.0.1:8100/`. Nhật ký chạy nền lưu ở `tmp\logs\`.
+> **Tự build lại bộ cài `.exe` từ mã nguồn:** cần cài sẵn [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`), sau đó chạy:
+> ```powershell
+> powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1
+> ```
+> Tệp cài đặt xuất ra tại `dist\TriemNgac-Setup-0.1.0.exe`.
 
-### 3. Tắt ứng dụng (`stop.bat`)
+### Cách 2: Chạy trực tiếp từ mã nguồn (`setup.bat` / `start.bat` / `stop.bat`)
 
-Nhấp đúp `stop.bat` để dừng đúng hai tiến trình API và Worker đã bật từ `start.bat`.
+Yêu cầu: Windows 10/11, Python 3.12+ (trong `PATH`) và Node.js 20+ (khi cần build lại `frontend/dist`).
+
+1. **Cài đặt lần đầu (`setup.bat`):** nhấp đúp `setup.bat` (hoặc chạy `.\setup.bat` trong PowerShell) để tạo `backend\.venv`, cài thư viện backend, sinh tệp `.env` từ [`.env.example`](.env.example) với `SESSION_SECRET` ngẫu nhiên (`DATABASE_URL=sqlite:///data/triem_ngac.db`, `AUTH_MODE=local`), build `frontend/dist` và chạy `alembic upgrade head`.
+2. **Khởi chạy (`start.bat`):** nhấp đúp `start.bat` để bật nền FastAPI và Import Worker, tự mở `http://127.0.0.1:8100/`. Nhật ký lưu ở `tmp\logs\`.
+3. **Tắt ứng dụng (`stop.bat`):** nhấp đúp `stop.bat` để dừng đúng hai tiến trình API và Worker đã bật từ `start.bat`.
 
 ## Cấu trúc thư mục
 
@@ -59,6 +64,7 @@ triem-ngac-web-app/
 │       ├── features/     # 8 module: home, auth, library, imports, exams, attempts, sharing, analytics
 │       └── test/         # Bộ kiểm thử Vitest
 ├── docs/                 # Tài liệu kỹ thuật chi tiết
+├── packaging/windows/    # Launcher, cấu hình Inno Setup và script build .exe
 ├── scripts/              # setup.ps1, start.ps1, stop.ps1
 ├── .env.example          # Mẫu biến môi trường (SQLite + local mode)
 ├── setup.bat             # Cài đặt lần đầu
