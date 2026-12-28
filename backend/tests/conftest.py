@@ -15,7 +15,7 @@ load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 os.environ.setdefault('SESSION_SECRET', 'test-only-session-secret-not-for-production')
 os.environ['AUTH_MODE'] = 'multi_user'
-os.environ['ALLOWED_ORIGINS'] = 'http://127.0.0.1:8100,http://localhost:8100,http://127.0.0.1:5173,http://localhost:5173'
+os.environ['ALLOWED_ORIGINS'] = 'http://127.0.0.1:4306,http://localhost:4306,http://127.0.0.1:5173,http://localhost:5173'
 
 PROTECTED_POSTGRES_DBS = frozenset({
     'triem_ngac_dev',

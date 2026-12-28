@@ -26,8 +26,8 @@ DATABASE_URL=sqlite:///data/triem_ngac.db
 DATA_DIR=data
 AUTH_MODE=local
 SESSION_SECRET=<chuỗi ngẫu nhiên riêng tư dài tối thiểu 32 ký tự>
-ALLOWED_ORIGINS=http://127.0.0.1:8100,http://localhost:8100
-PORT=8100
+ALLOWED_ORIGINS=http://127.0.0.1:4306,http://localhost:4306
+PORT=4306
 FRONTEND_DIST=frontend/dist
 ```
 
@@ -40,7 +40,7 @@ Sinh nhanh `SESSION_SECRET` bằng lệnh `python -c "import secrets; print(secr
 | `DATABASE_URL`                 | Có       | `sqlite:///data/triem_ngac.db`                       | URL SQLite (mặc định) hoặc PostgreSQL (`postgresql+psycopg://...`)    |
 | `AUTH_MODE`                    | Không    | `local`                                              | `local` (1 người dùng, không cần đăng nhập) hoặc `multi_user`         |
 | `TEST_DATABASE_URL`            | Khi test | (không)                                              | URL DB cho kiểm thử (SQLite tạm hoặc PostgreSQL tên kết thúc `_test`) |
-| `PORT`                         | Không    | `8100`                                               | Cổng chạy cục bộ phục vụ cả FastAPI lẫn `frontend/dist`               |
+| `PORT`                         | Không    | `4306`                                               | Cổng chạy cục bộ phục vụ cả FastAPI lẫn `frontend/dist`               |
 | `FRONTEND_DIST`                | Không    | `frontend/dist`                                      | Thư mục bản build tĩnh của frontend                                   |
 | `SESSION_SECRET`               | Có       | (không)                                              | Khóa bí mật ký cookie phiên và cookie khách, tối thiểu 32 ký tự       |
 | `COOKIE_SECURE`                | Không    | `false`                                              | Bật thuộc tính `Secure` cho cookie phiên (đặt `true` với HTTPS)       |
@@ -84,7 +84,7 @@ Alembic sẽ chạy chuỗi migration `0001` đến `0014` (19 bảng, xem [Cơ 
 
 ## 3. Khởi động khi phát triển
 
-Để chạy nhanh bản build tĩnh, nhấp đúp `start.bat` (mở API + Worker trên cổng `8100`). Khi cần hot-reload cho frontend, mở 3 cửa sổ terminal tại gốc dự án.
+Để chạy nhanh bản build tĩnh, nhấp đúp `start.bat` (mở API + Worker trên cổng `4306`). Khi cần hot-reload cho frontend, mở 3 cửa sổ terminal tại gốc dự án.
 
 Terminal 1: FastAPI (cổng 8000):
 

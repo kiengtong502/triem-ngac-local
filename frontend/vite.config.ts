@@ -7,7 +7,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: Number(process.env.VITE_PORT ?? 5173),
     strictPort: true,
-    proxy: { '/api': process.env.VITE_API_TARGET ?? 'http://127.0.0.1:8100' },
+    proxy: { '/api': process.env.VITE_API_TARGET ?? 'http://127.0.0.1:4306' },
   },
   preview: { host: '127.0.0.1' },
   test: { environment: 'jsdom', exclude: ['**/node_modules/**', '**/dist/**', 'e2e/**'] },

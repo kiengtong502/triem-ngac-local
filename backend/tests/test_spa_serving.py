@@ -98,11 +98,11 @@ def test_allowed_origins_parses_comma_separated_and_defaults(monkeypatch):
     monkeypatch.setenv("SESSION_SECRET", "a" * 40)
     monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
     defaults = Settings(_env_file=None)
-    assert "http://127.0.0.1:8100" in defaults.allowed_origins
-    assert "http://localhost:8100" in defaults.allowed_origins
+    assert "http://127.0.0.1:4306" in defaults.allowed_origins
+    assert "http://localhost:4306" in defaults.allowed_origins
     assert "http://127.0.0.1:5173" in defaults.allowed_origins
     assert "http://localhost:5173" in defaults.allowed_origins
 
-    monkeypatch.setenv("ALLOWED_ORIGINS", "http://127.0.0.1:8100, http://localhost:8100")
+    monkeypatch.setenv("ALLOWED_ORIGINS", "http://127.0.0.1:4306, http://localhost:4306")
     parsed = Settings(_env_file=None)
-    assert parsed.allowed_origins == ["http://127.0.0.1:8100", "http://localhost:8100"]
+    assert parsed.allowed_origins == ["http://127.0.0.1:4306", "http://localhost:4306"]

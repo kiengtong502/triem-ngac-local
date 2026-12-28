@@ -1,6 +1,6 @@
 # Tài liệu API (REST `/api/v1`)
 
-API của Triếm Ngặc xây dựng trên FastAPI dưới tiền tố `/api/v1`, giao tiếp bằng JSON (ngoại trừ các endpoint tải tệp `multipart/form-data` và trả ảnh nhị phân `image/png`). Khi chạy cục bộ ở cổng `8100` (`start.bat`), bạn có thể mở Swagger UI tại `http://127.0.0.1:8100/docs` hoặc xem schema gốc tại `/openapi.json`.
+API của Triếm Ngặc xây dựng trên FastAPI dưới tiền tố `/api/v1`, giao tiếp bằng JSON (ngoại trừ các endpoint tải tệp `multipart/form-data` và trả ảnh nhị phân `image/png`). Khi chạy cục bộ ở cổng `4306` (`start.bat`), bạn có thể mở Swagger UI tại `http://127.0.0.1:4306/docs` hoặc xem schema gốc tại `/openapi.json`.
 
 Kiểu TypeScript trên frontend (`frontend/src/api/types.ts`) sinh tự động từ OpenAPI:
 

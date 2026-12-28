@@ -1135,12 +1135,12 @@ opened. The complete license is preserved in
         <rect width="100%" height="100%" fill="url(#grid)"/>
 
         <!-- Boundaries (behind everything) -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="Máy local offline (127.0.0.1:8100)" x="40.49999999999994" y="186" width="1099.6" height="384" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="Máy local offline (127.0.0.1:4306)" x="40.49999999999994" y="186" width="1099.6" height="384" rx="12" class="c-region" stroke-width="1"/>
 
         <!-- Connection paths (before components for correct z-order) -->
         <g data-graph-role="automatic-crossover" style="--step:0">
           <path data-graph-role="automatic-crossover-underlay" d="M 170.49999999999994 108 L 170.49999999999994 350" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="browser" data-edge-to="spa" data-edge-label="HTTP :8100" data-edge-key="0" data-edge-id="c-browser-spa" data-composition-points="170.49999999999994,108;170.49999999999994,350" data-composition-crossover="halo" data-composition-independent="true" d="M 170.49999999999994 108 L 170.49999999999994 350" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-edge-from="browser" data-edge-to="spa" data-edge-label="HTTP :4306" data-edge-key="0" data-edge-id="c-browser-spa" data-composition-points="170.49999999999994,108;170.49999999999994,350" data-composition-crossover="halo" data-composition-independent="true" d="M 170.49999999999994 108 L 170.49999999999994 350" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:1">
           <path data-graph-role="automatic-crossover-underlay" d="M 270.49999999999994 386 L 366.0999999999999 386" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -1180,8 +1180,8 @@ opened. The complete license is preserved in
           <text x="103.49999999999994" y="90" class="t-muted" font-size="10" text-anchor="start" data-card-width="157">Trình duyệt local</text>
         </g>
 
-        <g id="node-spa" data-node-id="spa" data-node-label="React SPA" tabindex="0" role="button" aria-label="Focus React SPA, Vite build · KaTeX · offline, Máy local offline (127.0.0.1:8100)" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="Vite build · KaTeX · offline" data-node-tag="2 sơ đồ con" data-node-context="Máy local offline (127.0.0.1:8100)" data-node-drilldowns="[{&quot;href&quot;:&quot;repo-structure.html&quot;,&quot;label&quot;:&quot;Cấu trúc module (Tree)&quot;},{&quot;href&quot;:&quot;exam-attempt-sequence.html&quot;,&quot;label&quot;:&quot;Tạo đề, làm bài &amp; thống kê&quot;,&quot;diagram_type&quot;:&quot;sequence&quot;}]" data-node-card="">
-          <title>React SPA · Vite build · KaTeX · offline · Máy local offline (127.0.0.1:8100) · 2 sơ đồ con</title>
+        <g id="node-spa" data-node-id="spa" data-node-label="React SPA" tabindex="0" role="button" aria-label="Focus React SPA, Vite build · KaTeX · offline, Máy local offline (127.0.0.1:4306)" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="Vite build · KaTeX · offline" data-node-tag="2 sơ đồ con" data-node-context="Máy local offline (127.0.0.1:4306)" data-node-drilldowns="[{&quot;href&quot;:&quot;repo-structure.html&quot;,&quot;label&quot;:&quot;Cấu trúc module (Tree)&quot;},{&quot;href&quot;:&quot;exam-attempt-sequence.html&quot;,&quot;label&quot;:&quot;Tạo đề, làm bài &amp; thống kê&quot;,&quot;diagram_type&quot;:&quot;sequence&quot;}]" data-node-card="">
+          <title>React SPA · Vite build · KaTeX · offline · Máy local offline (127.0.0.1:4306) · 2 sơ đồ con</title>
           <rect x="70.49999999999994" y="350" width="200" height="72" rx="8" class="c-mask"/>
           <rect x="70.49999999999994" y="350" width="200" height="72" rx="8" class="c-frontend" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
           <g data-sigil-anchor=""><g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(79.49999999999994 364) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
@@ -1199,8 +1199,8 @@ opened. The complete license is preserved in
         </g>
         </g>
 
-        <g id="node-api" data-node-id="api" data-node-label="FastAPI /api/v1" tabindex="0" role="button" aria-label="Focus FastAPI /api/v1, auth · library · exams · imports, Máy local offline (127.0.0.1:8100)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="auth · library · exams · imports" data-node-tag="2 sơ đồ con" data-node-context="Máy local offline (127.0.0.1:8100)" data-node-drilldowns="[{&quot;href&quot;:&quot;exam-attempt-sequence.html&quot;,&quot;label&quot;:&quot;Tạo đề, làm bài &amp; thống kê&quot;,&quot;diagram_type&quot;:&quot;sequence&quot;},{&quot;href&quot;:&quot;repo-structure.html&quot;,&quot;label&quot;:&quot;Cấu trúc module (Tree)&quot;}]" data-emphasis="" data-node-card="">
-          <title>FastAPI /api/v1 · auth · library · exams · imports · Máy local offline (127.0.0.1:8100) · 2 sơ đồ con</title>
+        <g id="node-api" data-node-id="api" data-node-label="FastAPI /api/v1" tabindex="0" role="button" aria-label="Focus FastAPI /api/v1, auth · library · exams · imports, Máy local offline (127.0.0.1:4306)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="auth · library · exams · imports" data-node-tag="2 sơ đồ con" data-node-context="Máy local offline (127.0.0.1:4306)" data-node-drilldowns="[{&quot;href&quot;:&quot;exam-attempt-sequence.html&quot;,&quot;label&quot;:&quot;Tạo đề, làm bài &amp; thống kê&quot;,&quot;diagram_type&quot;:&quot;sequence&quot;},{&quot;href&quot;:&quot;repo-structure.html&quot;,&quot;label&quot;:&quot;Cấu trúc module (Tree)&quot;}]" data-emphasis="" data-node-card="">
+          <title>FastAPI /api/v1 · auth · library · exams · imports · Máy local offline (127.0.0.1:4306) · 2 sơ đồ con</title>
           <rect x="366.0999999999999" y="350" width="224" height="72" rx="8" class="c-mask"/>
           <rect x="366.0999999999999" y="350" width="224" height="72" rx="8" class="c-backend" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
           <g data-sigil-anchor=""><g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(375.0999999999999 364) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
@@ -1215,8 +1215,8 @@ opened. The complete license is preserved in
         </g>
         </g>
 
-        <g id="node-worker" data-node-id="worker" data-node-label="Background Worker" tabindex="0" role="button" aria-label="Focus Background Worker, subprocess · advisory_lock, Máy local offline (127.0.0.1:8100)" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="subprocess · advisory_lock" data-node-tag="2 sơ đồ con" data-node-context="Máy local offline (127.0.0.1:8100)" data-node-drilldowns="[{&quot;href&quot;:&quot;import-lifecycle.html&quot;,&quot;label&quot;:&quot;Vòng đời ImportJob&quot;,&quot;diagram_type&quot;:&quot;lifecycle&quot;},{&quot;href&quot;:&quot;import-workflow.html&quot;,&quot;label&quot;:&quot;Workflow import PDF/DOCX&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]" data-node-card="">
-          <title>Background Worker · subprocess · advisory_lock · Máy local offline (127.0.0.1:8100) · 2 sơ đồ con</title>
+        <g id="node-worker" data-node-id="worker" data-node-label="Background Worker" tabindex="0" role="button" aria-label="Focus Background Worker, subprocess · advisory_lock, Máy local offline (127.0.0.1:4306)" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="subprocess · advisory_lock" data-node-tag="2 sơ đồ con" data-node-context="Máy local offline (127.0.0.1:4306)" data-node-drilldowns="[{&quot;href&quot;:&quot;import-lifecycle.html&quot;,&quot;label&quot;:&quot;Vòng đời ImportJob&quot;,&quot;diagram_type&quot;:&quot;lifecycle&quot;},{&quot;href&quot;:&quot;import-workflow.html&quot;,&quot;label&quot;:&quot;Workflow import PDF/DOCX&quot;,&quot;diagram_type&quot;:&quot;workflow&quot;}]" data-node-card="">
+          <title>Background Worker · subprocess · advisory_lock · Máy local offline (127.0.0.1:4306) · 2 sơ đồ con</title>
           <rect x="926.0999999999999" y="350" width="184" height="72" rx="8" class="c-mask"/>
           <rect x="926.0999999999999" y="350" width="184" height="72" rx="8" class="c-messagebus" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
           <g data-sigil-anchor=""><g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(935.0999999999999 364) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
@@ -1235,8 +1235,8 @@ opened. The complete license is preserved in
         </g>
 
 <a class="archify-drilldown-link" data-archify-drilldown="1" href="erd.html" aria-label="Sơ đồ ERD cơ sở dữ liệu">
-                <g id="node-sqlite" data-node-id="sqlite" data-node-label="SQLite DB" tabindex="0" role="button" aria-label="Focus SQLite DB, data/triem_ngac.db · 19 bảng, Máy local offline (127.0.0.1:8100)" aria-pressed="false" data-node-kind="database" data-node-sublabel="data/triem_ngac.db · 19 bảng" data-node-tag="ERD" data-node-context="Máy local offline (127.0.0.1:8100)" data-node-drilldowns="[{&quot;href&quot;:&quot;erd.html&quot;,&quot;label&quot;:&quot;Sơ đồ ERD cơ sở dữ liệu&quot;}]" data-emphasis="" data-node-card="">
-          <title>SQLite DB · data/triem_ngac.db · 19 bảng · Máy local offline (127.0.0.1:8100) · ERD</title>
+                <g id="node-sqlite" data-node-id="sqlite" data-node-label="SQLite DB" tabindex="0" role="button" aria-label="Focus SQLite DB, data/triem_ngac.db · 19 bảng, Máy local offline (127.0.0.1:4306)" aria-pressed="false" data-node-kind="database" data-node-sublabel="data/triem_ngac.db · 19 bảng" data-node-tag="ERD" data-node-context="Máy local offline (127.0.0.1:4306)" data-node-drilldowns="[{&quot;href&quot;:&quot;erd.html&quot;,&quot;label&quot;:&quot;Sơ đồ ERD cơ sở dữ liệu&quot;}]" data-emphasis="" data-node-card="">
+          <title>SQLite DB · data/triem_ngac.db · 19 bảng · Máy local offline (127.0.0.1:4306) · ERD</title>
           <rect x="660.0999999999999" y="216" width="176" height="72" rx="8" class="c-mask"/>
           <rect x="660.0999999999999" y="216" width="176" height="72" rx="8" class="c-database" data-animate="node" style="--step: 3; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
           <g data-sigil-anchor=""><g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(669.0999999999999 230) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
@@ -1253,8 +1253,8 @@ opened. The complete license is preserved in
         </g>
         </a>
 
-        <g id="node-storage" data-node-id="storage" data-node-label="File Storage" tabindex="0" role="button" aria-label="Focus File Storage, PDF/DOCX nguồn · ảnh crop, Máy local offline (127.0.0.1:8100)" aria-pressed="false" data-node-kind="database" data-node-sublabel="PDF/DOCX nguồn · ảnh crop" data-node-context="Máy local offline (127.0.0.1:8100)" data-node-card="">
-          <title>File Storage · PDF/DOCX nguồn · ảnh crop · Máy local offline (127.0.0.1:8100)</title>
+        <g id="node-storage" data-node-id="storage" data-node-label="File Storage" tabindex="0" role="button" aria-label="Focus File Storage, PDF/DOCX nguồn · ảnh crop, Máy local offline (127.0.0.1:4306)" aria-pressed="false" data-node-kind="database" data-node-sublabel="PDF/DOCX nguồn · ảnh crop" data-node-context="Máy local offline (127.0.0.1:4306)" data-node-card="">
+          <title>File Storage · PDF/DOCX nguồn · ảnh crop · Máy local offline (127.0.0.1:4306)</title>
           <rect x="660.0999999999999" y="490" width="176" height="60" rx="8" class="c-mask"/>
           <rect x="660.0999999999999" y="490" width="176" height="60" rx="8" class="c-database" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(669.0999999999999 514) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
@@ -1266,9 +1266,9 @@ opened. The complete license is preserved in
         </g>
 
         <!-- Connection labels -->
-        <g data-edge-from="browser" data-edge-to="spa" data-edge-label="HTTP :8100" data-edge-key="0" data-edge-id="c-browser-spa">
+        <g data-edge-from="browser" data-edge-to="spa" data-edge-label="HTTP :4306" data-edge-key="0" data-edge-id="c-browser-spa">
           <rect x="106.49999999999994" y="222" width="58" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="135.49999999999994" y="232" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="54" lengthAdjust="spacingAndGlyphs" text-anchor="middle">HTTP :8100</text>
+          <text x="135.49999999999994" y="232" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="54" lengthAdjust="spacingAndGlyphs" text-anchor="middle">HTTP :4306</text>
         </g>
         <g data-edge-from="spa" data-edge-to="api" data-edge-label="/api/v1 JSON" data-edge-key="1" data-edge-id="c-spa-api">
           <rect x="284.49999999999994" y="396" width="67.6" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
@@ -1296,9 +1296,9 @@ opened. The complete license is preserved in
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="Máy local offline (127.0.0.1:8100)">
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="Máy local offline (127.0.0.1:4306)">
           <rect data-graph-role="structural-frame-label-mask" x="493.4999999999999" y="190" width="193.6" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="497.4999999999999" y="201.15" class="t-cloud" font-size="9" font-weight="600">Máy local offline (127.0.0.1:8100)</text>
+          <text data-boundary-label="" x="497.4999999999999" y="201.15" class="t-cloud" font-size="9" font-weight="600">Máy local offline (127.0.0.1:4306)</text>
         </g>
 
         <!-- Legend -->

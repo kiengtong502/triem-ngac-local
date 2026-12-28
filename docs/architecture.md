@@ -6,9 +6,9 @@ Triếm Ngặc tách thành bốn thành phần chính: giao diện React SPA, m
 
 ![Kiến trúc tổng thể Triếm Ngặc](diagrams/overview.svg)
 
-*Hệ thống chạy ngoại tuyến trên máy local (`127.0.0.1:8100`), tách tiến trình API phục vụ React SPA với Background Worker xử lý tài liệu; cả hai cùng đọc ghi SQLite (`data/triem_ngac.db`) và thư mục `DATA_DIR`.*
+*Hệ thống chạy ngoại tuyến trên máy local (`127.0.0.1:4306`), tách tiến trình API phục vụ React SPA với Background Worker xử lý tài liệu; cả hai cùng đọc ghi SQLite (`data/triem_ngac.db`) và thư mục `DATA_DIR`.*
 
-Khi chạy cục bộ bằng `start.bat`, hệ thống mở 2 tiến trình nền trên một cổng duy nhất `http://127.0.0.1:8100/`:
+Khi chạy cục bộ bằng `start.bat`, hệ thống mở 2 tiến trình nền trên một cổng duy nhất `http://127.0.0.1:4306/`:
 
 1. FastAPI + Uvicorn phục vụ đồng thời bản build tĩnh `frontend/dist/` (React SPA, Be Vietnam Pro, KaTeX) và các endpoint REST `/api/v1/*`.
 2. Import Worker (`python -m app.imports.worker`) giữ `COORDINATOR_LOCK`, quét hàng đợi `import_jobs` trong cơ sở dữ liệu và tạo subprocess riêng cho từng tác vụ (`--job <id>`) để không chặn các request HTTP.

@@ -2,7 +2,7 @@
 
 Triếm Ngặc là ứng dụng web chạy cục bộ trên Windows để quản lý ngân hàng câu hỏi trắc nghiệm, nhập đề từ PDF, DOCX, Markdown và TXT, rà soát câu hỏi có công thức toán học và hình ảnh, tạo đề thi rồi tự luyện tập.
 
-Mặc định ứng dụng chạy ngoại tuyến tại `http://127.0.0.1:8100/`, lưu dữ liệu bằng SQLite (`data/triem_ngac.db`) ở chế độ một người dùng (`AUTH_MODE=local`). Font Be Vietnam Pro và thư viện công thức KaTeX đều đóng gói sẵn trong bản build. Khi cần dùng nhiều người dùng hoặc kết nối PostgreSQL 16, bạn đổi cấu hình trong `.env`.
+Mặc định ứng dụng chạy ngoại tuyến tại `http://127.0.0.1:4306/`, lưu dữ liệu bằng SQLite (`data/triem_ngac.db`) ở chế độ một người dùng (`AUTH_MODE=local`). Font Be Vietnam Pro và thư viện công thức KaTeX đều đóng gói sẵn trong bản build. Khi cần dùng nhiều người dùng hoặc kết nối PostgreSQL 16, bạn đổi cấu hình trong `.env`.
 
 ## Tính năng chính
 
@@ -34,14 +34,14 @@ Tải tệp **`TriemNgac-Setup-0.1.0.exe`** mới nhất tại trang [GitHub Rel
 Yêu cầu: Windows 10/11, Python 3.12+ (trong `PATH`) và Node.js 20+ (khi cần build lại `frontend/dist`).
 
 1. **Cài đặt lần đầu (`setup.bat`):** nhấp đúp `setup.bat` (hoặc chạy `.\setup.bat` trong PowerShell) để tạo `backend\.venv`, cài thư viện backend, sinh tệp `.env` từ [`.env.example`](.env.example) với `SESSION_SECRET` ngẫu nhiên (`DATABASE_URL=sqlite:///data/triem_ngac.db`, `AUTH_MODE=local`), build `frontend/dist` và chạy `alembic upgrade head`.
-2. **Khởi chạy (`start.bat`):** nhấp đúp `start.bat` để bật nền FastAPI và Import Worker, tự mở `http://127.0.0.1:8100/`. Nhật ký lưu ở `tmp\logs\`.
+2. **Khởi chạy (`start.bat`):** nhấp đúp `start.bat` để bật nền FastAPI và Import Worker, tự mở `http://127.0.0.1:4306/`. Nhật ký lưu ở `tmp\logs\`.
 3. **Tắt ứng dụng (`stop.bat`):** nhấp đúp `stop.bat` để dừng đúng hai tiến trình API và Worker đã bật từ `start.bat`.
 
 ## Cấu trúc thư mục
 
 ![Kiến trúc tổng thể Triếm Ngặc](docs/diagrams/overview.svg)
 
-*Kiến trúc chạy cục bộ trên cổng `127.0.0.1:8100`: FastAPI phục vụ đồng thời React SPA và API `/api/v1`, còn Import Worker chạy nền đọc hàng đợi trên SQLite (`data/triem_ngac.db`) và lưu tệp nguồn, ảnh vào `DATA_DIR`.*
+*Kiến trúc chạy cục bộ trên cổng `127.0.0.1:4306`: FastAPI phục vụ đồng thời React SPA và API `/api/v1`, còn Import Worker chạy nền đọc hàng đợi trên SQLite (`data/triem_ngac.db`) và lưu tệp nguồn, ảnh vào `DATA_DIR`.*
 
 ```text
 triem-ngac-web-app/

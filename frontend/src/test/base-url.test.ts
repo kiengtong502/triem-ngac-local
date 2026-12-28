@@ -13,7 +13,7 @@ describe('api baseUrl helpers', () => {
     expect(normalizeApiBase(undefined)).toBe('');
     expect(normalizeApiBase('')).toBe('');
     expect(normalizeApiBase('   ')).toBe('');
-    expect(normalizeApiBase('http://127.0.0.1:8100/')).toBe('http://127.0.0.1:8100');
+    expect(normalizeApiBase('http://127.0.0.1:4306/')).toBe('http://127.0.0.1:4306');
     expect(normalizeApiBase(' https://api.triemngac.vn/// ')).toBe('https://api.triemngac.vn');
   });
 

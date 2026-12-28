@@ -12,8 +12,8 @@ REPO_ROOT = BACKEND_DIR.parent
 DEFAULT_DATABASE_URL = "sqlite:///data/triem_ngac.db"
 SUPPORTED_DB_DRIVERS = frozenset({"sqlite", "sqlite+pysqlite", "postgresql+psycopg"})
 DEFAULT_ALLOWED_ORIGINS = [
-    'http://127.0.0.1:8100',
-    'http://localhost:8100',
+    'http://127.0.0.1:4306',
+    'http://localhost:4306',
     'http://127.0.0.1:5173',
     'http://localhost:5173',
 ]

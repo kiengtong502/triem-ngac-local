@@ -94,8 +94,8 @@ foreach ($k in $envMap.Keys) {
 $dbUrl = [System.Environment]::GetEnvironmentVariable('DATABASE_URL', 'Process')
 $sessionSecret = [System.Environment]::GetEnvironmentVariable('SESSION_SECRET', 'Process')
 $portText = [System.Environment]::GetEnvironmentVariable('PORT', 'Process')
-if (-not $portText) { $portText = '8100' }
-$port = 8100
+if (-not $portText) { $portText = '4306' }
+$port = 4306
 if (-not [int]::TryParse($portText, [ref]$port) -or $port -lt 1 -or $port -gt 65535) {
     Write-Host "Giá trị PORT trong .env không hợp lệ: $portText" -ForegroundColor Red
     exit 1
