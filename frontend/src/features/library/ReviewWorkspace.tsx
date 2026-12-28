@@ -17,7 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   useCallback,
   useEffect,
@@ -255,6 +255,10 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
   const reducedMotion = useReducedMotion();
   const questionRegionRef = useRef<HTMLDivElement>(null);
   const paginationNavRef = useRef<HTMLElement>(null);
+  const mainTabsNavRef = useRef<HTMLElement>(null);
+  const subTabsNavRef = useRef<HTMLDivElement>(null);
+  const mainTabKey =
+    activeTab === 'editor' ? 'questions' : activeTab === 'unclassified' ? 'unclassified' : 'flow';
   const regionAnimRef = useRef<Animation | null>(null);
   const regionTriggerKey = `${chapterFilter}:${issueFilter}`;
   const prevRegionKeyRef = useRef<string>(regionTriggerKey);
@@ -270,6 +274,14 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     Math.floor(offset / PAGE_SIZE) + 1,
     Boolean(reducedMotion),
   );
+  useHorizontalPaginationPill(mainTabsNavRef, mainTabKey, Boolean(reducedMotion), {
+    activeSelector: "button[aria-selected='true']",
+    pillSelector: '.seg-indicator',
+  });
+  useHorizontalPaginationPill(subTabsNavRef, `${mainTabKey}:${activeTab}`, Boolean(reducedMotion), {
+    activeSelector: "button[aria-selected='true']",
+    pillSelector: '.seg-indicator',
+  });
 
   // Chapter management
   const [chaptersOpen, setChaptersOpen] = useState(false);
@@ -1424,11 +1436,6 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     { id: 'undo', label: 'Hoàn tác ghép' },
   ];
 
-  const segTransition = {
-    duration: reducedMotion ? 0 : 0.22,
-    ease: BANK_CONTENT_EASE,
-  };
-
   const isFiltered = Boolean(
     (questionSearch.trim() && parsedQuestionNumber === null) || chapterFilter || issueFilter,
   );
@@ -1546,64 +1553,44 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
 
       {/* Sub-tabs */}
       <div className="bank-tabs-row">
-        <LayoutGroup id="review-main-tabs">
-          <nav className="bank-tabs" role="tablist" aria-label="Khu vực làm việc">
-            <button
-              type="button"
-              role="tab"
-              className="seg-btn"
-              aria-selected={view === 'questions'}
-              onClick={() => handleSelectTab('editor')}
-            >
-              {view === 'questions' && (
-                <motion.span
-                  layoutId="review-main-tab-indicator"
-                  layoutDependency={view}
-                  className="seg-indicator seg-indicator-pill"
-                  transition={segTransition}
-                  aria-hidden="true"
-                />
-              )}
-              <span className="seg-label">Câu hỏi</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="seg-btn"
-              aria-selected={view === 'flow'}
-              onClick={() => handleSelectTab(view === 'flow' ? activeTab : 'import')}
-            >
-              {view === 'flow' && (
-                <motion.span
-                  layoutId="review-main-tab-indicator"
-                  layoutDependency={view}
-                  className="seg-indicator seg-indicator-pill"
-                  transition={segTransition}
-                  aria-hidden="true"
-                />
-              )}
-              <span className="seg-label">Nhập &amp; Ghép đáp án</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="seg-btn"
-              aria-selected={view === 'unclassified'}
-              onClick={() => handleSelectTab('unclassified')}
-            >
-              {view === 'unclassified' && (
-                <motion.span
-                  layoutId="review-main-tab-indicator"
-                  layoutDependency={view}
-                  className="seg-indicator seg-indicator-pill"
-                  transition={segTransition}
-                  aria-hidden="true"
-                />
-              )}
-              <span className="seg-label">Chưa phân loại</span>
-            </button>
-          </nav>
-        </LayoutGroup>
+        <nav ref={mainTabsNavRef} className="bank-tabs" role="tablist" aria-label="Khu vực làm việc">
+          <button
+            type="button"
+            role="tab"
+            className="seg-btn"
+            aria-selected={view === 'questions'}
+            onClick={() => handleSelectTab('editor')}
+          >
+            {view === 'questions' && (
+              <span className="seg-indicator seg-indicator-pill" aria-hidden="true" />
+            )}
+            <span className="seg-label">Câu hỏi</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="seg-btn"
+            aria-selected={view === 'flow'}
+            onClick={() => handleSelectTab(view === 'flow' ? activeTab : 'import')}
+          >
+            {view === 'flow' && (
+              <span className="seg-indicator seg-indicator-pill" aria-hidden="true" />
+            )}
+            <span className="seg-label">Nhập &amp; Ghép đáp án</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="seg-btn"
+            aria-selected={view === 'unclassified'}
+            onClick={() => handleSelectTab('unclassified')}
+          >
+            {view === 'unclassified' && (
+              <span className="seg-indicator seg-indicator-pill" aria-hidden="true" />
+            )}
+            <span className="seg-label">Chưa phân loại</span>
+          </button>
+        </nav>
         {hasImageTray && (
           <button
             type="button"
@@ -2160,34 +2147,29 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
 
         {view === 'flow' && bank && (
           <div className="stack">
-            <LayoutGroup id="review-subtabs">
-              <div className="step-tabs" role="tablist" aria-label="Các bước nhập và ghép đáp án">
-                {FLOW_STEPS.map((step) => {
-                  const selected = activeTab === step.id;
-                  return (
-                    <button
-                      key={step.id}
-                      type="button"
-                      role="tab"
-                      className="step-tab seg-btn"
-                      aria-selected={selected}
-                      onClick={() => handleSelectTab(step.id)}
-                    >
-                      {selected && (
-                        <motion.span
-                          layoutId="review-subtab-indicator"
-                          layoutDependency={activeTab}
-                          className="seg-indicator"
-                          transition={segTransition}
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="seg-label">{step.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </LayoutGroup>
+            <div
+              ref={subTabsNavRef}
+              className="step-tabs"
+              role="tablist"
+              aria-label="Các bước nhập và ghép đáp án"
+            >
+              {FLOW_STEPS.map((step) => {
+                const selected = activeTab === step.id;
+                return (
+                  <button
+                    key={step.id}
+                    type="button"
+                    role="tab"
+                    className="step-tab seg-btn"
+                    aria-selected={selected}
+                    onClick={() => handleSelectTab(step.id)}
+                  >
+                    {selected && <span className="seg-indicator" aria-hidden="true" />}
+                    <span className="seg-label">{step.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
             <motion.div
               key={activeTab}

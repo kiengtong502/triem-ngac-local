@@ -3130,6 +3130,7 @@ input[type='radio'] {
 }
 
 .segment {
+  position: relative;
   padding: 4px;
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -4942,6 +4943,7 @@ details.advanced[open] summary {
 }
 
 .step-tabs {
+  position: relative;
   display: inline-flex;
   align-self: flex-start;
   gap: 4px;

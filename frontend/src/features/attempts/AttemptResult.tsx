@@ -1,17 +1,16 @@
 import { Lock, RotateCcw } from 'lucide-react';
-import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useReducedMotion } from 'motion/react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
 import QuestionImages, { attemptImageUrl } from '../../components/QuestionImages';
+import { useHorizontalPaginationPill } from '../../lib/useHorizontalPaginationPill';
 import { useOptionalAuth } from '../auth/AuthContext';
 import { buildInlineImagesFromRuns, filterNonInlineImages } from '../library/inlineImages';
 import { TextRuns } from '../library/TextRuns';
 import { isCompactChoiceGrid } from './choiceLayout';
 import { returnDestination } from './returnDestination';
-
-const TAB_EASE = [0.22, 1, 0.36, 1] as const;
 
 type AttemptResultView = components['schemas']['AttemptResultView'];
 type AttemptSessionView = components['schemas']['AttemptSessionView'];
@@ -42,13 +41,14 @@ function AttemptResultSession() {
   const auth = useOptionalAuth();
   const isLocalMode = auth?.authMode === 'local';
   const reducedMotion = useReducedMotion();
-  const segTransition = {
-    duration: reducedMotion ? 0 : 0.22,
-    ease: TAB_EASE,
-  };
+  const viewTabsNavRef = useRef<HTMLElement>(null);
   const returnTo = returnDestination(location.state);
   const [ownerAttemptId, setOwnerAttemptId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'taker' | 'creator'>('taker');
+  useHorizontalPaginationPill(viewTabsNavRef, viewMode, Boolean(reducedMotion), {
+    activeSelector: "button[aria-selected='true']",
+    pillSelector: '.seg-indicator',
+  });
   const [result, setResult] = useState<AttemptResultView | null>(null);
   const [loading, setLoading] = useState(true);
   const [retryingWrong, setRetryingWrong] = useState(false);
@@ -205,44 +205,37 @@ function AttemptResultSession() {
       </div>
 
       {isOwner && (
-        <LayoutGroup id="attempt-result-view-tabs">
-          <nav className="bank-tabs" role="tablist" aria-label="Góc nhìn kết quả">
-            <button
-              type="button"
-              role="tab"
-              className="seg-btn"
-              aria-selected={viewMode === 'taker'}
-              onClick={() => setViewMode('taker')}
-            >
-              {viewMode === 'taker' && (
-                <motion.span
-                  layoutId="attempt-result-view-pill"
-                  className="seg-indicator seg-indicator-pill"
-                  transition={segTransition}
-                  aria-hidden="true"
-                />
-              )}
-              <span className="seg-label">Góc nhìn người làm</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="seg-btn"
-              aria-selected={viewMode === 'creator'}
-              onClick={() => setViewMode('creator')}
-            >
-              {viewMode === 'creator' && (
-                <motion.span
-                  layoutId="attempt-result-view-pill"
-                  className="seg-indicator seg-indicator-pill"
-                  transition={segTransition}
-                  aria-hidden="true"
-                />
-              )}
-              <span className="seg-label">Góc nhìn người tạo đề</span>
-            </button>
-          </nav>
-        </LayoutGroup>
+        <nav
+          ref={viewTabsNavRef}
+          className="bank-tabs"
+          role="tablist"
+          aria-label="Góc nhìn kết quả"
+        >
+          <button
+            type="button"
+            role="tab"
+            className="seg-btn"
+            aria-selected={viewMode === 'taker'}
+            onClick={() => setViewMode('taker')}
+          >
+            {viewMode === 'taker' && (
+              <span className="seg-indicator seg-indicator-pill" aria-hidden="true" />
+            )}
+            <span className="seg-label">Góc nhìn người làm</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="seg-btn"
+            aria-selected={viewMode === 'creator'}
+            onClick={() => setViewMode('creator')}
+          >
+            {viewMode === 'creator' && (
+              <span className="seg-indicator seg-indicator-pill" aria-hidden="true" />
+            )}
+            <span className="seg-label">Góc nhìn người tạo đề</span>
+          </button>
+        </nav>
       )}
 
       {error && (

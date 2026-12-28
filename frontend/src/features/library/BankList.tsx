@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   useCallback,
   useEffect,
@@ -76,10 +76,6 @@ export function buildPageSlots(current: number, total: number): Array<number | '
 export default function BankList({ onBanksLoaded }: BankListProps) {
   const navigate = useNavigate();
   const reducedMotion = useReducedMotion();
-  const segTransition = {
-    duration: reducedMotion ? 0 : 0.22,
-    ease: SEG_EASE,
-  };
 
   const [banks, setBanks] = useState<BankSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -114,6 +110,8 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
   const suggestionHighlightRef = useRef<HTMLSpanElement>(null);
   const collectionRef = useRef<HTMLDivElement>(null);
   const paginationNavRef = useRef<HTMLElement>(null);
+  const sortNavRef = useRef<HTMLDivElement>(null);
+  const viewNavRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const popoverHighlightRef = useRef<HTMLSpanElement>(null);
 
@@ -209,6 +207,14 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
   });
 
   useHorizontalPaginationPill(paginationNavRef, currentPage, Boolean(reducedMotion));
+  useHorizontalPaginationPill(sortNavRef, `${sortKey}:${createdDir}:${nameDir}`, Boolean(reducedMotion), {
+    activeSelector: "button[aria-pressed='true']",
+    pillSelector: '.seg-indicator',
+  });
+  useHorizontalPaginationPill(viewNavRef, view, Boolean(reducedMotion), {
+    activeSelector: "button[aria-pressed='true']",
+    pillSelector: '.seg-indicator',
+  });
 
   useEffect(() => {
     if (page !== currentPage) {
@@ -700,112 +706,73 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
           )}
         </div>
 
-        <LayoutGroup id="bank-sort">
-          <div className="segment u317" role="group" aria-label="Sắp xếp bộ câu hỏi">
-            <button
-              type="button"
-              className="u317-s seg-btn"
-              data-sort-dir="asc"
-              aria-pressed={sortKey === 'default'}
-              onClick={() => handleSortChange('default')}
-            >
-              {sortKey === 'default' && (
-                <motion.span
-                  layoutId="bank-sort-indicator"
-                  className="seg-indicator"
-                  transition={segTransition}
-                  aria-hidden="true"
-                />
-              )}
-              <span className="seg-label">
-                <span>Mặc định</span>
-              </span>
-            </button>
-            <button
-              type="button"
-              className="u317-s seg-btn"
-              data-sort-dir={createdDir}
-              aria-pressed={sortKey === 'created'}
-              onClick={() => handleSortChange('created')}
-            >
-              {sortKey === 'created' && (
-                <motion.span
-                  layoutId="bank-sort-indicator"
-                  className="seg-indicator"
-                  transition={segTransition}
-                  aria-hidden="true"
-                />
-              )}
-              <span className="seg-label">
-                <span>{createdDir === 'desc' ? 'Mới nhất' : 'Cũ nhất'}</span>
-                <ArrowUp size={10} strokeWidth={2} className="sort-arrow" aria-hidden="true" />
-              </span>
-            </button>
-            <button
-              type="button"
-              className="u317-s seg-btn"
-              data-sort-dir={nameDir}
-              aria-pressed={sortKey === 'name'}
-              onClick={() => handleSortChange('name')}
-            >
-              {sortKey === 'name' && (
-                <motion.span
-                  layoutId="bank-sort-indicator"
-                  className="seg-indicator"
-                  transition={segTransition}
-                  aria-hidden="true"
-                />
-              )}
-              <span className="seg-label">
-                <span>{nameDir === 'asc' ? 'Tên A–Z' : 'Tên Z–A'}</span>
-                <ArrowUp size={10} strokeWidth={2} className="sort-arrow" aria-hidden="true" />
-              </span>
-            </button>
-          </div>
-        </LayoutGroup>
+        <div ref={sortNavRef} className="segment u317" role="group" aria-label="Sắp xếp bộ câu hỏi">
+          <button
+            type="button"
+            className="u317-s seg-btn"
+            data-sort-dir="asc"
+            aria-pressed={sortKey === 'default'}
+            onClick={() => handleSortChange('default')}
+          >
+            {sortKey === 'default' && <span className="seg-indicator" aria-hidden="true" />}
+            <span className="seg-label">
+              <span>Mặc định</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="u317-s seg-btn"
+            data-sort-dir={createdDir}
+            aria-pressed={sortKey === 'created'}
+            onClick={() => handleSortChange('created')}
+          >
+            {sortKey === 'created' && <span className="seg-indicator" aria-hidden="true" />}
+            <span className="seg-label">
+              <span>{createdDir === 'desc' ? 'Mới nhất' : 'Cũ nhất'}</span>
+              <ArrowUp size={10} strokeWidth={2} className="sort-arrow" aria-hidden="true" />
+            </span>
+          </button>
+          <button
+            type="button"
+            className="u317-s seg-btn"
+            data-sort-dir={nameDir}
+            aria-pressed={sortKey === 'name'}
+            onClick={() => handleSortChange('name')}
+          >
+            {sortKey === 'name' && <span className="seg-indicator" aria-hidden="true" />}
+            <span className="seg-label">
+              <span>{nameDir === 'asc' ? 'Tên A–Z' : 'Tên Z–A'}</span>
+              <ArrowUp size={10} strokeWidth={2} className="sort-arrow" aria-hidden="true" />
+            </span>
+          </button>
+        </div>
 
-        <LayoutGroup id="bank-view">
-          <div className="segment u308" role="group" aria-label="Cách xem bộ câu hỏi">
-            <button
-              type="button"
-              className="seg-btn"
-              aria-pressed={view === 'grid'}
-              aria-label="Xem lưới"
-              onClick={() => handleViewChange('grid')}
-            >
-              {view === 'grid' && (
-                <motion.span
-                  layoutId="bank-view-indicator"
-                  className="seg-indicator"
-                  transition={segTransition}
-                  aria-hidden="true"
-                />
-              )}
-              <span className="seg-label">
-                <LayoutGrid size={17} strokeWidth={1.75} aria-hidden="true" />
-              </span>
-            </button>
-            <button
-              type="button"
-              className="seg-btn"
-              aria-pressed={view === 'list'}
-              aria-label="Xem danh sách"
-              onClick={() => handleViewChange('list')}
-            >
-              {view === 'list' && (
-                <motion.span
-                  layoutId="bank-view-indicator"
-                  className="seg-indicator"
-                  transition={segTransition}
-                  aria-hidden="true"
-                />
-              )}
-              <span className="seg-label">
-                <List size={17} strokeWidth={1.75} aria-hidden="true" />
-              </span>
-            </button>
-          </div>
-        </LayoutGroup>
+        <div ref={viewNavRef} className="segment u308" role="group" aria-label="Cách xem bộ câu hỏi">
+          <button
+            type="button"
+            className="seg-btn"
+            aria-pressed={view === 'grid'}
+            aria-label="Xem lưới"
+            onClick={() => handleViewChange('grid')}
+          >
+            {view === 'grid' && <span className="seg-indicator" aria-hidden="true" />}
+            <span className="seg-label">
+              <LayoutGrid size={17} strokeWidth={1.75} aria-hidden="true" />
+            </span>
+          </button>
+          <button
+            type="button"
+            className="seg-btn"
+            aria-pressed={view === 'list'}
+            aria-label="Xem danh sách"
+            onClick={() => handleViewChange('list')}
+          >
+            {view === 'list' && <span className="seg-indicator" aria-hidden="true" />}
+            <span className="seg-label">
+              <List size={17} strokeWidth={1.75} aria-hidden="true" />
+            </span>
+          </button>
+        </div>
       </div>
 
       <div className="list-caption">
