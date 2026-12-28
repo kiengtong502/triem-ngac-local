@@ -225,3 +225,107 @@ def test_undo_rejects_deleted_original_answer_choice(client, session):
     assert response.json()['code'] == 'invalid_answer'
     assert question(client, qs[0]) == before
     assert session.get(MergeOperation, result['operation_id']).state == 'applied'
+
+
+def test_list_merge_operations_ownership_priority_and_hides_undone(user_clients, session):
+    owner, other = user_clients
+    bank, qs, job, entry = seed(owner, session, explanation=[{'text': 'Imported'}])
+
+    # Chưa áp dụng (chỉ có preview) -> chưa có thao tác ghép nào để hoàn tác
+    p1 = preview(owner, bank, job)
+    res_empty = owner.get(f"/api/v1/banks/{bank['id']}/merge-operations")
+    assert res_empty.status_code == 200, res_empty.text
+    assert res_empty.json() == []
+
+    # Người dùng khác không có quyền truy cập
+    assert other.get(f"/api/v1/banks/{bank['id']}/merge-operations").status_code == 404
+
+    # Lần ghép 1: thay đổi 2 trường (đáp án + lời giải)
+    op1 = apply(owner, bank, p1).json()['operation_id']
+
+    # Lần ghép 2 (mới hơn): bỏ qua (0 thay đổi)
+    p2 = preview(owner, bank, job)
+    op2 = apply(owner, bank, p2, [{'entry_id': str(entry.id), 'action': 'skip'}]).json()['operation_id']
+
+    # Lần ghép 3 (mới nhất): sửa lời giải rồi ghi đè lại (1 thay đổi)
+    edit(owner, qs[0], explanation=[{'text': 'Edited manually'}])
+    p3 = preview(owner, bank, job)
+    op3 = apply(owner, bank, p3, [{'entry_id': str(entry.id), 'action': 'apply', 'replace_explanation': True}]).json()
+
+    listed = owner.get(f"/api/v1/banks/{bank['id']}/merge-operations")
+    assert listed.status_code == 200, listed.text
+    items = listed.json()
+    assert [item['id'] for item in items] == [op3['operation_id'], op1, op2]
+    assert [item['changed_count'] for item in items] == [1, 2, 0]
+    assert all(item['undone_at'] is None and item['created_at'] for item in items)
+
+    # Hoàn tác lần ghép 3 -> biến mất khỏi danh sách
+    undo_res = owner.post(f"/api/v1/merge-operations/{op3['operation_id']}/undo", json={
+        'bank_revision': op3['revision'], 'resolutions': []})
+    assert undo_res.status_code == 200, undo_res.text
+
+    after_undo = owner.get(f"/api/v1/banks/{bank['id']}/merge-operations").json()
+    assert [item['id'] for item in after_undo] == [op1, op2]
+
+
+def test_undo_preview_returns_human_readable_labels_without_uuid(client, session):
+    bank, qs, job, entry = seed(
+        client, session, numbers=('5', '2'), label='B',
+        explanation=[{'text': 'Giải thích [[img:22222222-2222-2222-2222-222222222222]] chi tiết'}],
+    )
+    q1 = question(client, qs[0])
+    q1['choices'][0]['content'] = [{'text': 'A. Lựa chọn đầu'}]
+    q1['choices'][1]['content'] = [{'text': '[[img:11111111-1111-1111-1111-111111111111]]'}]
+    q1['choices'][2]['content'] = [{'text': 'Lựa chọn ba'}]
+    edit(client, qs[0], choices=q1['choices'], correct_choice_id=q1['choices'][0]['id'])
+
+    q2 = question(client, qs[1])
+    q2['choices'][2]['content'] = [{'text': 'Nội dung đáp án C'}]
+    edit(client, qs[1], choices=q2['choices'])
+    entry.source_number = '5'
+    second_entry = AnswerEntry(
+        id=uuid4(), bank_id=entry.bank_id, import_job_id=job.id, document_id=job.document_id,
+        chapter_hint=None, source_number='2', choice_label='C', explanation=[], source_refs=[],
+    )
+    session.add(second_entry)
+    session.commit()
+
+    # Tạm bỏ source_number của q2 sau khi ghép để kiểm tra fallback vị trí 1-based trong bộ
+    p = preview(client, bank, job)
+    result = apply(client, bank, p, [
+        {'entry_id': str(entry.id), 'action': 'apply', 'replace_answer': True},
+        {'entry_id': str(second_entry.id), 'action': 'apply'},
+    ])
+    assert result.status_code == 200, result.text
+    op_id = result.json()['operation_id']
+
+    edit(client, qs[0], correct_choice_id=q1['choices'][2]['id'], explanation=[])
+    edit(client, qs[1], source_number=None)
+    revision = client.get(f"/api/v1/banks/{bank['id']}").json()['revision']
+
+    up = client.post(f'/api/v1/merge-operations/{op_id}/undo-preview', json={'bank_revision': revision})
+    assert up.status_code == 200, up.text
+    by_key = {(item['question_id'], item['field']): item for item in up.json()['items']}
+
+    q1_ans = by_key[(qs[0]['id'], 'correct_choice_id')]
+    assert q1_ans['question_label'] == 'Câu 5'
+    assert q1_ans['before_label'] == 'A. Lựa chọn đầu'
+    assert q1_ans['after_label'] == 'B'
+    assert q1_ans['current_label'] == 'C. Lựa chọn ba'
+    for choice in q1['choices']:
+        for label_key in ('before_label', 'after_label', 'current_label'):
+            assert choice['id'] not in q1_ans[label_key]
+
+    q1_exp = by_key[(qs[0]['id'], 'explanation')]
+    assert q1_exp['question_label'] == 'Câu 5'
+    assert q1_exp['before_label'] == '(trống)'
+    assert q1_exp['after_label'] == 'Giải thích chi tiết'
+    assert '[[img:' not in q1_exp['after_label']
+    assert q1_exp['current_label'] == '(trống)'
+
+    q2_ans = by_key[(qs[1]['id'], 'correct_choice_id')]
+    assert q2_ans['question_label'] == 'Câu 2'
+    assert q2_ans['before_label'] == '(trống)'
+    assert q2_ans['after_label'] == 'C. Nội dung đáp án C'
+    assert q2_ans['current_label'] == 'C. Nội dung đáp án C'
+    assert q2['choices'][2]['id'] not in q2_ans['after_label']

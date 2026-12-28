@@ -33,10 +33,28 @@ def chapter_matches(hint: str, title: str) -> bool:
     return bool(h and t and groups[h[1]] == groups[t[1]] and h[2] == t[2])
 
 
-def choice_for_label(session: Session, question_id: UUID, label: str | None) -> UUID | None:
-    if label is None:
+_IMG_TOKEN_RE = re.compile(r'\[\[img:[^\]]+\]\]')
+
+
+def question_preview_text(stem: list | None, max_len: int = 120) -> str | None:
+    raw = ''.join(
+        (run.get('text', '') if isinstance(run, dict) else getattr(run, 'text', ''))
+        for run in (stem or [])
+    )
+    cleaned = ' '.join(_IMG_TOKEN_RE.sub(' ', raw).split())
+    if not cleaned:
         return None
+    if len(cleaned) <= max_len:
+        return cleaned
+    return f'{cleaned[:max_len - 1].rstrip()}…'
+
+
+def resolve_choice(session: Session, question_id: UUID, label: str | None) -> tuple[UUID | None, str | None]:
+    if label is None:
+        return None, None
     label = label.strip().upper()
+    if not label:
+        return None, None
     choices = session.scalars(select(Choice).where(Choice.question_id == question_id).order_by(Choice.order, Choice.id)).all()
     explicit = []
     for choice in choices:
@@ -46,14 +64,19 @@ def choice_for_label(session: Session, question_id: UUID, label: str | None) -> 
             explicit.append((key, choice.id))
     keys = {key for key, cid in explicit}
     if len(explicit) == len(choices) and len(keys) != len(explicit):
-        return None
+        return None, label
     if len(keys) == len(explicit) and (len(explicit) == len(choices) or
                                      (len(keys) >= 2 and keys == {chr(ord('A') + i) for i in range(len(keys))})):
-        matches = [cid for key, cid in explicit if key == label]
-        return matches[0] if len(matches) == 1 else None
+        matches = [(key, cid) for key, cid in explicit if key == label]
+        return (matches[0][1], matches[0][0]) if len(matches) == 1 else (None, label)
     if len(label) == 1 and 'A' <= label <= 'Z' and ord(label) - ord('A') < len(choices):
-        return choices[ord(label) - ord('A')].id
-    return None
+        idx = ord(label) - ord('A')
+        return choices[idx].id, chr(ord('A') + idx)
+    return None, label
+
+
+def choice_for_label(session: Session, question_id: UUID, label: str | None) -> UUID | None:
+    return resolve_choice(session, question_id, label)[0]
 
 
 def text_runs(runs: list) -> list:
@@ -84,12 +107,17 @@ def build_merge_preview(session: Session, bank_id: UUID, import_id: UUID,
                       if scope_chapter_id is not None or not entry.chapter_hint
                       or chapter_matches(entry.chapter_hint, chapters[q.chapter_id].title)]
         proposed = None
+        proposed_label = entry.choice_label.strip().upper() if entry.choice_label and entry.choice_label.strip() else None
+        preview_text = None
         conflicts = []
         status = 'unmatched' if not candidates else 'ambiguous'
         if len(candidates) == 1:
             q = candidates[0]
             status = 'matched'
-            proposed = choice_for_label(session, q.id, entry.choice_label)
+            preview_text = question_preview_text(q.stem)
+            proposed, resolved_label = resolve_choice(session, q.id, entry.choice_label)
+            if resolved_label is not None:
+                proposed_label = resolved_label
             if entry.choice_label is not None and proposed is None:
                 conflicts.append('invalid_choice_label')
             if proposed is not None and q.correct_choice_id is not None and q.correct_choice_id != proposed:
@@ -101,7 +129,9 @@ def build_merge_preview(session: Session, bank_id: UUID, import_id: UUID,
             if conflicts:
                 status = 'conflict'
         rows.append(MergeRow(entry_id=entry.id, status=status, candidate_question_ids=[q.id for q in candidates],
-                             proposed_choice_id=proposed, explanation=entry.explanation, conflicts=conflicts))
+                             proposed_choice_id=proposed, explanation=entry.explanation, conflicts=conflicts,
+                             source_number=source_number(entry.source_number) or None,
+                             proposed_answer_label=proposed_label, question_preview=preview_text))
     operation = MergeOperation(bank_id=bank_id, import_job_id=import_id, scope_chapter_id=scope_chapter_id,
                                state='preview', preview_bank_revision=bank.revision,
                                preview_rows=[r.model_dump(mode='json') for r in rows])

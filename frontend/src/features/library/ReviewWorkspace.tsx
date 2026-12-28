@@ -2227,9 +2227,11 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
 
               {activeTab === 'undo' && (
                 <UndoReview
+                  bankId={bank.id}
                   bankRevision={bank.revision}
                   initialOperationId={lastOperationId}
                   onUndone={() => {
+                    setLastOperationId('');
                     void loadBank();
                     void loadQuestions();
                   }}

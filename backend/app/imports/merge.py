@@ -1,15 +1,19 @@
+import re
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.imports.matching import choice_for_label, text_runs
+from app.imports.matching import (_IMG_TOKEN_RE, choice_for_label, question_preview_text,
+                                  source_number, text_runs)
 from app.imports.models import AnswerEntry, ImportJob, MergeOperation
+from app.imports.parser import CHOICE, choice_label
 from app.imports.schemas import (MergeResolution, MergeResult, UndoFieldDiff, UndoPreview,
                                  UndoResolution)
 from app.library.models import Choice, Question
 from app.library.schemas import BankDetail
-from app.library.service import (check_revision, fail, get_bank, get_in_bank, lock_bank, require,
-                                 require_in_bank)
+from app.library.service import (_bank_positions_subquery, check_revision, fail, get_bank,
+                                 get_in_bank, lock_bank, require, require_in_bank)
 
 
 def normalized_resolutions(resolutions: list[MergeResolution], rows: dict) -> list[dict]:
@@ -122,14 +126,100 @@ def apply_merge(session: Session, preview_id: UUID, expected_revision: int,
     return MergeResult(operation_id=operation.id, revision=bank.revision)
 
 
+def _question_label(question: Question, bank_position: int | None) -> str | None:
+    number = source_number(question.source_number)
+    if number:
+        return f'Câu {number}'
+    if bank_position is not None:
+        return f'Câu {bank_position}'
+    return None
+
+
+def _choice_display_label(choices: list[Choice], choice_id_value, max_len: int = 80) -> str:
+    if choice_id_value is None or choice_id_value == '':
+        return '(trống)'
+    target_id = str(choice_id_value)
+    match_idx = None
+    matched = None
+    for idx, choice in enumerate(choices):
+        if str(choice.id) == target_id:
+            match_idx = idx
+            matched = choice
+            break
+    if matched is None or match_idx is None:
+        return '(lựa chọn đã xóa)'
+    raw = ''.join(
+        (run.get('text', '') if isinstance(run, dict) else getattr(run, 'text', ''))
+        for run in (matched.content or [])
+    )
+    explicit = choice_label(raw)
+    letter = explicit or (chr(ord('A') + match_idx) if match_idx < 26 else str(match_idx + 1))
+    cleaned = ' '.join(_IMG_TOKEN_RE.sub(' ', raw).split())
+    prefix = CHOICE.match(cleaned)
+    if (prefix and (prefix.group(1) or prefix.group(2)).upper() == letter
+            and not re.match(r'^C\.\s+Mác\b', cleaned, re.I)):
+        cleaned = cleaned[prefix.end():].strip()
+    if not cleaned:
+        return letter
+    if len(cleaned) > max_len:
+        cleaned = f'{cleaned[:max_len - 1].rstrip()}…'
+    return f'{letter}. {cleaned}'
+
+
+def _explanation_display_label(value, max_len: int = 120) -> str:
+    if value is None:
+        return '(trống)'
+    if isinstance(value, str):
+        cleaned = ' '.join(_IMG_TOKEN_RE.sub(' ', value).split())
+        if not cleaned:
+            return '(trống)'
+        return cleaned if len(cleaned) <= max_len else f'{cleaned[:max_len - 1].rstrip()}…'
+    if isinstance(value, list):
+        return question_preview_text(value, max_len=max_len) or '(trống)'
+    return str(value) or '(trống)'
+
+
+def _diff_value_label(field: str, value, choices: list[Choice]) -> str:
+    if field == 'correct_choice_id':
+        return _choice_display_label(choices, value)
+    return _explanation_display_label(value)
+
+
 def undo_items(session: Session, operation: MergeOperation) -> list[UndoFieldDiff]:
+    changes = operation.changes or []
+    if not changes:
+        return []
+    question_ids = {UUID(change['question_id']) for change in changes}
+    positions_sq = _bank_positions_subquery(operation.bank_id)
+    bank_positions = dict(session.execute(
+        select(positions_sq.c.question_id, positions_sq.c.bank_position)
+        .where(positions_sq.c.question_id.in_(question_ids))
+    ).all())
+    choices_by_question: dict[UUID, list[Choice]] = {}
+    for choice in session.scalars(
+        select(Choice)
+        .where(Choice.question_id.in_(question_ids))
+        .order_by(Choice.question_id, Choice.order, Choice.id)
+    ):
+        choices_by_question.setdefault(choice.question_id, []).append(choice)
     items = []
-    for change in operation.changes or []:
-        question = get_in_bank(session, Question, UUID(change['question_id']), operation.bank_id)
+    for change in changes:
+        qid = UUID(change['question_id'])
+        question = get_in_bank(session, Question, qid, operation.bank_id)
         if question is None:
             fail(409, 'question_missing', 'A merged question no longer exists in this bank')
-        current = field_value(question, change['field'])
-        items.append(UndoFieldDiff(**change, current=current, conflict=current != change['after']))
+        field = change['field']
+        current = field_value(question, field)
+        choices = choices_by_question.get(qid, [])
+        items.append(UndoFieldDiff(
+            **change,
+            current=current,
+            conflict=current != change['after'],
+            question_label=_question_label(question, bank_positions.get(qid)),
+            before_label=_diff_value_label(field, change['before'], choices),
+            after_label=_diff_value_label(field, change['after'], choices),
+            current_label=_diff_value_label(field, current, choices),
+        ))
     return items
 
 

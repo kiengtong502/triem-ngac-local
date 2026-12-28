@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -213,6 +214,9 @@ class MergeRow(BaseModel):
     proposed_choice_id: UUID | None
     explanation: list[TextRun]
     conflicts: list[str]
+    source_number: str | None = None
+    proposed_answer_label: str | None = None
+    question_preview: str | None = None
 
 
 class MergePreview(BaseModel):
@@ -234,6 +238,13 @@ class MergeResult(BaseModel):
     revision: int
 
 
+class MergeOperationSummary(BaseModel):
+    id: UUID
+    created_at: datetime
+    changed_count: int
+    undone_at: datetime | None = None
+
+
 class UndoFieldDiff(BaseModel):
     question_id: UUID
     field: Literal['correct_choice_id', 'explanation']
@@ -241,6 +252,10 @@ class UndoFieldDiff(BaseModel):
     after: Any
     current: Any
     conflict: bool
+    question_label: str | None = None
+    before_label: str | None = None
+    after_label: str | None = None
+    current_label: str | None = None
 
 
 class UndoPreview(BaseModel):

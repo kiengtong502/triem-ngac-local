@@ -265,8 +265,7 @@ export default function MergeReview({
 
       {result && (
         <div role="status" className="notice success">
-          Đã áp dụng ghép đáp án. Mã thao tác: <strong className="mono">{result.operation_id}</strong> (phiên bản{' '}
-          {result.revision}).
+          Đã áp dụng ghép đáp án (phiên bản {result.revision}). Bạn có thể xem lại hoặc hoàn tác tại tab Hoàn tác ghép.
         </div>
       )}
 
@@ -283,7 +282,15 @@ export default function MergeReview({
             {preview.rows.map((row, rowIdx) => {
               const res = resolutions[row.entry_id];
               if (!res) return null;
-              const entryLabel = `Đáp án ${rowIdx + 1}`;
+              const rowRefLabel = row.source_number ?? String(rowIdx + 1);
+              const entryLabel =
+                row.source_number && row.proposed_answer_label
+                  ? `Câu ${row.source_number} → Đáp án ${row.proposed_answer_label}`
+                  : row.source_number
+                    ? `Câu ${row.source_number}`
+                    : row.proposed_answer_label
+                      ? `Đáp án ${rowIdx + 1} → ${row.proposed_answer_label}`
+                      : `Đáp án ${rowIdx + 1}`;
               return (
                 <div key={row.entry_id} className="preview-box stack-sm">
                   <div className="row-between merge-row-head">
@@ -291,12 +298,17 @@ export default function MergeReview({
                     <span className={statusBadge(row.status)}>{STATUS_LABEL[row.status]}</span>
                   </div>
 
+                  {row.question_preview && (
+                    <p className="muted merge-question-preview">{row.question_preview}</p>
+                  )}
+
                   <div className="row-between merge-row-action">
                     <label className="merge-action-label" htmlFor={`merge-action-${row.entry_id}`}>
-                      Hành động cho đáp án #{rowIdx + 1}
+                      Tùy chọn ghép
                     </label>
                     <Select
                       id={`merge-action-${row.entry_id}`}
+                      aria-label={`Tùy chọn ghép cho câu ${rowRefLabel}`}
                       className="select merge-action-select"
                       value={res.action}
                       onChange={(value) =>
@@ -323,11 +335,10 @@ export default function MergeReview({
 
                   {row.status === 'ambiguous' && res.action === 'apply' && (
                     <div className="field">
-                      <label htmlFor={`merge-target-${row.entry_id}`}>
-                        Câu hỏi đích cho đáp án #{rowIdx + 1}
-                      </label>
+                      <label htmlFor={`merge-target-${row.entry_id}`}>Câu hỏi đích</label>
                       <Select
                         id={`merge-target-${row.entry_id}`}
+                        aria-label={`Câu hỏi đích cho câu ${rowRefLabel}`}
                         className="select"
                         value={res.question_id ?? ''}
                         onChange={(value) =>
@@ -370,7 +381,7 @@ export default function MergeReview({
                               })
                             }
                           />
-                          <span>Ghi đè đáp án đúng (mục #{rowIdx + 1})</span>
+                          <span>Ghi đè đáp án đúng (câu {rowRefLabel})</span>
                         </label>
                       )}
                       {row.conflicts.includes('explanation') && (
@@ -384,7 +395,7 @@ export default function MergeReview({
                               })
                             }
                           />
-                          <span>Ghi đè lời giải (mục #{rowIdx + 1})</span>
+                          <span>Ghi đè lời giải (câu {rowRefLabel})</span>
                         </label>
                       )}
                     </div>

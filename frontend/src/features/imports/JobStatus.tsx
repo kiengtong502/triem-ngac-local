@@ -1,4 +1,5 @@
 import { Image as ImageIcon } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, ApiError, createRequestId } from '../../api/client';
@@ -33,6 +34,7 @@ function stateBadgeClass(state: ImportStatus['state']): string {
 }
 
 export default function JobStatus({ jobId: propJobId }: { jobId?: string }) {
+  const reducedMotion = useReducedMotion();
   const params = useParams();
   const navigate = useNavigate();
   const routeJobId = propJobId ?? params.jobId ?? '';
@@ -204,19 +206,31 @@ export default function JobStatus({ jobId: propJobId }: { jobId?: string }) {
         <div className="import-done">
           <div className="row">
             <span className={stateBadgeClass(status.state)}>{STATE_LABELS[status.state]}</span>
+            {status.role === 'answer_key' && (
+              <span className="field-hint">Tệp đáp án tách riêng</span>
+            )}
           </div>
           {status.filename && <h2>{status.filename}</h2>}
 
-          <div className="stat-row">
-            <div className="stat-box">
-              <div className="stat-num tabular">
-                {status.role === 'answer_key' ? '—' : status.imported_count}
+          <div
+            className="stat-row"
+            style={
+              status.role === 'answer_key'
+                ? { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }
+                : undefined
+            }
+          >
+            {status.role !== 'answer_key' && (
+              <div className="stat-box">
+                <div className="stat-num tabular">{status.imported_count}</div>
+                <div className="stat-lbl">Câu hỏi đã nhập</div>
               </div>
-              <div className="stat-lbl">Câu hỏi đã nhập</div>
-            </div>
+            )}
             <div className="stat-box">
               <div className="stat-num tabular">{status.answer_entry_count ?? 0}</div>
-              <div className="stat-lbl">Đáp án đã đọc/ghép</div>
+              <div className="stat-lbl">
+                {status.role === 'answer_key' ? 'Đáp án đã đọc' : 'Đáp án đã đọc/ghép'}
+              </div>
             </div>
             <div className="stat-box">
               <div className="stat-num tabular">
@@ -336,7 +350,19 @@ export default function JobStatus({ jobId: propJobId }: { jobId?: string }) {
           <p className="field-hint" style={{ margin: 0 }}>
             Ảnh rõ vị trí được tự gắn vào câu hỏi; ảnh còn lại nằm trong khay chờ kiểm tra.
           </p>
-          {imagesOpen && <ImportedImageReview bankId={status.bank_id} importId={status.id} />}
+          <AnimatePresence initial={false}>
+            {imagesOpen && (
+              <motion.div
+                key="imported-image-review-full"
+                initial={reducedMotion ? false : { opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <ImportedImageReview bankId={status.bank_id} importId={status.id} />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
 
@@ -353,7 +379,19 @@ export default function JobStatus({ jobId: propJobId }: { jobId?: string }) {
               {imagesOpen ? 'Ẩn công cụ cắt vùng PDF' : 'Cắt vùng ảnh thủ công từ PDF'}
             </button>
           </div>
-          {imagesOpen && <ImportedImageReview bankId={status.bank_id} importId={status.id} />}
+          <AnimatePresence initial={false}>
+            {imagesOpen && (
+              <motion.div
+                key="imported-image-review-crop"
+                initial={reducedMotion ? false : { opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <ImportedImageReview bankId={status.bank_id} importId={status.id} />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
     </section>

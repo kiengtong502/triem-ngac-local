@@ -231,3 +231,65 @@ def test_unscoped_trailing_key_is_ambiguous_after_question_upload(uploads):
     questions = uploads.get(f"/api/v1/banks/{job['bank_id']}/questions").json()['items']
     assert len(questions) == 2
     assert set(rows[0]['candidate_question_ids']) == {q['id'] for q in questions}
+
+
+def test_merge_row_includes_source_number_answer_label_and_clean_question_preview(client, session):
+    bank, qs, job, entry = seed(client, session, numbers=('1', '2'), label='b')
+    long_tail = ' '.join(['nội dung mở rộng rất dài'] * 8)
+    q1 = client.get(f"/api/v1/questions/{qs[0]['id']}").json()
+    q1['stem'] = [{'text': f'Tính tích phân [[img:asset-123]] của hàm số sau: {long_tail}'}]
+    res1 = client.put(f"/api/v1/questions/{q1['id']}", json={'revision': q1['revision'], 'question': q1})
+    assert res1.status_code == 200, res1.text
+
+    q2 = client.get(f"/api/v1/questions/{qs[1]['id']}").json()
+    q2['stem'] = [{'text': 'Công thức [[img:math-9]] đúng là gì?'}]
+    res2 = client.put(f"/api/v1/questions/{q2['id']}", json={'revision': q2['revision'], 'question': q2})
+    assert res2.status_code == 200, res2.text
+
+    entry.source_number = 'Câu 1.'
+    second = AnswerEntry(
+        id=uuid4(),
+        bank_id=entry.bank_id,
+        import_job_id=job.id,
+        document_id=job.document_id,
+        source_number='2',
+        choice_label=None,
+        chapter_hint=None,
+        explanation=[{'text': 'Chỉ có lời giải'}],
+        source_refs=[],
+    )
+    missing = AnswerEntry(
+        id=uuid4(),
+        bank_id=entry.bank_id,
+        import_job_id=job.id,
+        document_id=job.document_id,
+        source_number='99',
+        choice_label='c',
+        chapter_hint=None,
+        explanation=[],
+        source_refs=[],
+    )
+    session.add_all([second, missing])
+    session.commit()
+
+    rows_by_entry = {row['entry_id']: row for row in preview(client, bank, job)['rows']}
+
+    row1 = rows_by_entry[str(entry.id)]
+    assert row1['source_number'] == '1'
+    assert row1['proposed_answer_label'] == 'B'
+    assert row1['question_preview'] is not None
+    assert '[[img:' not in row1['question_preview']
+    assert len(row1['question_preview']) <= 120
+    assert row1['question_preview'].startswith('Tính tích phân của hàm số sau:')
+    assert row1['question_preview'].endswith('…')
+
+    row2 = rows_by_entry[str(second.id)]
+    assert row2['source_number'] == '2'
+    assert row2['proposed_answer_label'] is None
+    assert row2['question_preview'] == 'Công thức đúng là gì?'
+
+    row3 = rows_by_entry[str(missing.id)]
+    assert row3['status'] == 'unmatched'
+    assert row3['source_number'] == '99'
+    assert row3['proposed_answer_label'] == 'C'
+    assert row3['question_preview'] is None

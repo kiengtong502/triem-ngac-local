@@ -84,7 +84,7 @@ const DEFAULT_CREATE_SNAPSHOT = serializeExamFormState({
   title: '',
   scopeKind: 'whole_bank',
   scopeChapterId: '',
-  totalQuestions: '10',
+  totalQuestions: '',
   allocationMode: 'count',
   allocationValues: {},
   drawMode: 'non_repeating',
@@ -196,7 +196,7 @@ export default function ExamBuilder({
   const [title, setTitle] = useState('');
   const [scopeKind, setScopeKind] = useState<CreateExamRequest['scope_kind']>('whole_bank');
   const [scopeChapterId, setScopeChapterId] = useState('');
-  const [totalQuestions, setTotalQuestions] = useState('10');
+  const [totalQuestions, setTotalQuestions] = useState('');
   const [allocationMode, setAllocationMode] = useState<AllocationMode>('count');
   const [allocationValues, setAllocationValues] = useState<Record<string, string>>({});
   const [drawMode, setDrawMode] = useState<CreateExamRequest['draw_mode']>('non_repeating');
@@ -289,7 +289,7 @@ export default function ExamBuilder({
   const hydrateFormFromExam = useCallback((loadedExam: ExamDetail, loadedBank: BankDetail | null) => {
     const nextScopeChapterId = loadedExam.scope_chapter_id ?? loadedBank?.chapters[0]?.id ?? '';
     const nextTotalQuestions =
-      loadedExam.total_questions != null ? String(loadedExam.total_questions) : '10';
+      loadedExam.total_questions != null ? String(loadedExam.total_questions) : '';
     const repeatWrong = Boolean(loadedExam.settings.repeat_wrong_in_round);
     const nextSettings: ExamSettings = {
       ...loadedExam.settings,
@@ -731,6 +731,7 @@ export default function ExamBuilder({
                   type="number"
                   min={1}
                   max={bank && bank.question_count > 0 ? bank.question_count : undefined}
+                  placeholder="Nhập tổng số câu"
                   value={totalQuestions}
                   onChange={(e) => setTotalQuestions(e.target.value)}
                 />

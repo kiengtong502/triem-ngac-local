@@ -2964,6 +2964,15 @@ input[type='radio'] {
   margin-left: auto;
 }
 
+.merge-question-preview {
+  margin: 0;
+  font-size: 13.5px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 /* ============================================================
    ĐỢT 2 — BANK LIST (#429, #317, #308, #470, #449)
    ============================================================ */

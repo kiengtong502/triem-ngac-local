@@ -36,16 +36,24 @@ export default function SourcePanel({
 
   useHorizontalPaginationPill(paginationNavRef, page, Boolean(reducedMotion));
 
+  const refDocId = activeSourceRefs[0]?.document_id ?? '';
+  const refPage = activeSourceRefs[0]?.page ?? null;
+
   useEffect(() => {
-    if (activeSourceRefs[0]?.document_id) {
-      setSelectedDocId(activeSourceRefs[0].document_id);
-      if (activeSourceRefs[0].page) {
-        setPage(activeSourceRefs[0].page);
+    if (refDocId) {
+      setSelectedDocId(refDocId);
+      if (refPage) {
+        setPage(refPage);
       }
-    } else if (!selectedDocId && sources[0]) {
-      setSelectedDocId(sources[0].id);
     }
-  }, [activeSourceRefs, sources, selectedDocId]);
+  }, [refDocId, refPage]);
+
+  useEffect(() => {
+    if (sources.length === 0) return;
+    setSelectedDocId((prev) =>
+      prev && sources.some((s) => s.id === prev) ? prev : sources[0].id,
+    );
+  }, [sources]);
 
   const currentSource = useMemo(
     () => sources.find((s) => s.id === selectedDocId) ?? sources[0] ?? null,

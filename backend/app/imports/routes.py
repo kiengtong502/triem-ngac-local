@@ -12,8 +12,9 @@ from app.auth.dependencies import CurrentUser
 from app.db import acquire_write_lock, get_session, is_sqlite_session
 from app.imports.models import AnswerEntry, ImportJob, MergeOperation, SourceBlock, SourceDocument
 from app.imports.readers.pdf import render_pdf_page
-from app.imports.schemas import (ImportStatus, RetryImport, SourceBlockPage, MergePreview, MergePreviewRequest,
-                                MergeRequest, MergeResult, UndoPreview, UndoPreviewRequest, UndoRequest, UndoResult)
+from app.imports.schemas import (ImportStatus, MergeOperationSummary, MergePreview, MergePreviewRequest,
+                                MergeRequest, MergeResult, RetryImport, SourceBlockPage, UndoPreview,
+                                UndoPreviewRequest, UndoRequest, UndoResult)
 from app.imports.storage import pdf_page_count, resolve_stored_path, store_upload
 from app.library.models import Bank
 from app.library.schemas import ErrorResponse
@@ -38,6 +39,27 @@ def merge(id: UUID, body: MergeRequest, session: DB, user: CurrentUser):
     def operation(db):
         return apply_merge(db, body.preview_id, body.bank_revision, body.resolutions, bank_id=id)
     return mutate(session, operation)
+
+
+@router.get('/banks/{id}/merge-operations', response_model=list[MergeOperationSummary])
+def list_merge_operations(id: UUID, session: DB, user: CurrentUser):
+    require_owned_bank(session, id, user.id)
+    require(session, Bank, id)
+    operations = list(session.scalars(
+        select(MergeOperation)
+        .where(MergeOperation.bank_id == id, MergeOperation.state == 'applied')
+        .order_by(MergeOperation.created_at.desc(), MergeOperation.applied_revision.desc(), MergeOperation.id.desc())
+    ))
+    operations.sort(key=lambda op: len(op.changes or []) > 0, reverse=True)
+    return [
+        MergeOperationSummary(
+            id=op.id,
+            created_at=op.created_at,
+            changed_count=len(op.changes or []),
+            undone_at=None,
+        )
+        for op in operations
+    ]
 
 
 @router.post('/merge-operations/{id}/undo-preview', response_model=UndoPreview)

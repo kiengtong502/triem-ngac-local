@@ -8,6 +8,7 @@ import { selectCustomOption } from './selectHelper';
 
 type ChapterDraft = components['schemas']['ChapterDraft'];
 type ImportStatus = components['schemas']['ImportStatus'];
+type MergeOperationSummary = components['schemas']['MergeOperationSummary'];
 type MergePreview = components['schemas']['MergePreview'];
 type UndoPreview = components['schemas']['UndoPreview'];
 
@@ -35,6 +36,9 @@ const SAMPLE_PREVIEW: MergePreview = {
       proposed_choice_id: CHOICE_1,
       explanation: [{ text: 'Giải thích 1', bold: false, underline: false }],
       conflicts: [],
+      source_number: '1',
+      proposed_answer_label: 'A',
+      question_preview: null,
     },
     {
       entry_id: 'e2',
@@ -43,6 +47,9 @@ const SAMPLE_PREVIEW: MergePreview = {
       proposed_choice_id: CHOICE_1,
       explanation: [{ text: 'Giải thích mới', bold: false, underline: false }],
       conflicts: ['correct_choice_id', 'explanation'],
+      source_number: '2',
+      proposed_answer_label: 'B',
+      question_preview: 'Tính đạo hàm của hàm số f(x) = x^2 tại x = 1',
     },
     {
       entry_id: 'e3',
@@ -51,6 +58,9 @@ const SAMPLE_PREVIEW: MergePreview = {
       proposed_choice_id: null,
       explanation: [],
       conflicts: [],
+      source_number: null,
+      proposed_answer_label: null,
+      question_preview: null,
     },
   ],
 };
@@ -105,12 +115,21 @@ describe('MergeReview', () => {
       fetchMock.mock.calls.filter(([url]) => String(url).endsWith(`/api/v1/banks/${BANK_ID}/merge`)),
     ).toHaveLength(0);
 
+    // Kiểm tra tiêu đề trực quan, dòng trích ngắn đề bài và bỏ sạch dấu #
+    expect(screen.getByText('Câu 1 → Đáp án A')).toBeInTheDocument();
+    expect(screen.getByText('Câu 2 → Đáp án B')).toBeInTheDocument();
+    expect(screen.getByText('Đáp án 3')).toBeInTheDocument();
+    expect(screen.getByText('Tính đạo hàm của hàm số f(x) = x^2 tại x = 1')).toBeInTheDocument();
+    expect(screen.getAllByText('Tùy chọn ghép')).toHaveLength(3);
+    expect(screen.getByText('Câu hỏi đích')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('#');
+
     // Chọn đích cho dòng ambiguous (e1)
-    const targetSelect = screen.getByLabelText(/Câu hỏi đích cho đáp án #1/i);
+    const targetSelect = screen.getByLabelText(/Câu hỏi đích cho câu 1/i);
     selectCustomOption(targetSelect, 'Câu gợi ý 2');
 
     // Đánh dấu bỏ qua cho e3 (mặc định đã là skip, xác nhận vẫn giữ skip)
-    const actionSelectE3 = screen.getByLabelText(/Hành động cho đáp án #3/i);
+    const actionSelectE3 = screen.getByLabelText(/Tùy chọn ghép cho câu 3/i);
     expect(actionSelectE3).toHaveAttribute('value', 'skip');
     expect(actionSelectE3).toHaveClass('merge-action-select');
     const previewBoxE3 = actionSelectE3.closest('.preview-box');
@@ -118,8 +137,8 @@ describe('MergeReview', () => {
     expect(actionSelectE3.closest('.merge-row-action')).toBeInTheDocument();
 
     // Xác nhận ghi đè cho dòng conflict (e2)
-    fireEvent.click(screen.getByLabelText(/Ghi đè đáp án đúng \(mục #2\)/i));
-    fireEvent.click(screen.getByLabelText(/Ghi đè lời giải \(mục #2\)/i));
+    fireEvent.click(screen.getByLabelText(/Ghi đè đáp án đúng \(câu 2\)/i));
+    fireEvent.click(screen.getByLabelText(/Ghi đè lời giải \(câu 2\)/i));
 
     fireEvent.click(applyBtn);
 
@@ -340,5 +359,122 @@ describe('UndoReview', () => {
     expect(screen.getByText('Chưa có thao tác ghép đáp án nào gần đây.')).toBeInTheDocument();
     expect(container.querySelector('#undo-operation-id')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Nhập mã thủ công/i })).not.toBeInTheDocument();
+  });
+
+  test('tự tải danh sách lần ghép từ API khi mở lại, ưu tiên lần có thay đổi, hiển thị nhãn thân thiện và tải lại sau hoàn tác', async () => {
+    const OP_EMPTY = '88888888-8888-8888-8888-888888888801';
+    const OP_REAL = '88888888-8888-8888-8888-888888888802';
+    let remainingOps: MergeOperationSummary[] = [
+      {
+        id: OP_EMPTY,
+        created_at: '2026-12-28T06:00:00Z',
+        changed_count: 0,
+        undone_at: null,
+      },
+      {
+        id: OP_REAL,
+        created_at: '2026-12-28T05:30:00Z',
+        changed_count: 2,
+        undone_at: null,
+      },
+    ];
+
+    const undoPreview: UndoPreview = {
+      operation_id: OP_REAL,
+      bank_revision: 6,
+      items: [
+        {
+          question_id: Q1,
+          field: 'correct_choice_id',
+          before: null,
+          after: CHOICE_1,
+          current: CHOICE_1,
+          conflict: false,
+          question_label: 'Câu 3',
+          before_label: '(trống)',
+          after_label: 'B. Hà Nội',
+          current_label: 'B. Hà Nội',
+        },
+      ],
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/api/v1/banks/${BANK_ID}/merge-operations`)) {
+        return new Response(JSON.stringify(remainingOps), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/merge-operations/${OP_REAL}/undo-preview`)) {
+        return new Response(JSON.stringify(undoPreview), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/merge-operations/${OP_REAL}/undo`)) {
+        remainingOps = [];
+        return new Response(JSON.stringify({ revision: 7 }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<UndoReview bankId={BANK_ID} bankRevision={6} />);
+
+    const opSelect = await screen.findByRole('combobox', { name: /Lần ghép đáp án/i });
+    expect(opSelect).toHaveAttribute('value', OP_REAL);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xem trước hoàn tác' }));
+
+    expect(await screen.findByText('Câu 3')).toBeInTheDocument();
+    expect(screen.getAllByText('B. Hà Nội')).toHaveLength(2);
+    expect(screen.getByText('(trống)')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(CHOICE_1);
+    expect(document.body.textContent).not.toContain('#');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận hoàn tác' }));
+
+    expect(await screen.findByText(/Đã hoàn tác \(phiên bản bộ câu hỏi: 7\)\./i)).toBeInTheDocument();
+    expect(await screen.findByText('Chưa có thao tác ghép đáp án nào gần đây.')).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.filter(([url]) =>
+        String(url).endsWith(`/api/v1/banks/${BANK_ID}/merge-operations`),
+      ),
+    ).toHaveLength(2);
+  });
+
+  test('không render bảng trống và không hiện nút Xác nhận hoàn tác khi preview.items rỗng', async () => {
+    const OP_EMPTY = '88888888-8888-8888-8888-888888888809';
+    const ops: MergeOperationSummary[] = [
+      {
+        id: OP_EMPTY,
+        created_at: '2026-12-28T06:10:00Z',
+        changed_count: 0,
+        undone_at: null,
+      },
+    ];
+    const emptyPreview: UndoPreview = {
+      operation_id: OP_EMPTY,
+      bank_revision: 6,
+      items: [],
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/api/v1/banks/${BANK_ID}/merge-operations`)) {
+        return new Response(JSON.stringify(ops), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/merge-operations/${OP_EMPTY}/undo-preview`)) {
+        return new Response(JSON.stringify(emptyPreview), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<UndoReview bankId={BANK_ID} bankRevision={6} />);
+
+    const previewBtn = await screen.findByRole('button', { name: 'Xem trước hoàn tác' });
+    fireEvent.click(previewBtn);
+
+    expect(
+      await screen.findByText('Lần ghép này không có thay đổi nào cần hoàn tác.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Xác nhận hoàn tác' })).not.toBeInTheDocument();
   });
 });

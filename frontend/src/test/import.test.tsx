@@ -302,7 +302,9 @@ describe('JobStatus', () => {
 
     expect(await screen.findByText('dap-an-chuong-1.pdf')).toBeInTheDocument();
     expect(screen.getByText('15')).toBeInTheDocument();
-    expect(screen.getByText('Đáp án đã đọc/ghép')).toBeInTheDocument();
+    expect(screen.getByText('Đáp án đã đọc')).toBeInTheDocument();
+    expect(screen.getByText('Tệp đáp án tách riêng')).toBeInTheDocument();
+    expect(screen.queryByText('Câu hỏi đã nhập')).not.toBeInTheDocument();
 
     const mergeLink = screen.getByRole('link', { name: 'Mở ghép đáp án' });
     expect(mergeLink).toHaveAttribute('href', `/banks/${BANK_ID}?tab=merge&importId=${JOB_A_ID}`);
@@ -344,6 +346,8 @@ describe('JobStatus', () => {
     );
 
     expect(await screen.findByText('de-co-dap-an.docx')).toBeInTheDocument();
+    expect(screen.getByText('Câu hỏi đã nhập')).toBeInTheDocument();
+    expect(screen.getByText('Đáp án đã đọc/ghép')).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(screen.getByText('10')).toBeInTheDocument();
     expect(screen.getByText('0 / 0')).toBeInTheDocument();

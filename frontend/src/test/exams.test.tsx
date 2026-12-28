@@ -317,7 +317,7 @@ test('sole chapter allocation synchronizes count and percentage', () => {
   const bank = makeBank(); bank.chapters = bank.chapters.slice(0, 1);
   const { container: c } = render(<MemoryRouter><ExamBuilder bankId={BANK_ID} bank={bank} /></MemoryRouter>);
   selectCustomOption(c.querySelector('#exam-scope-kind') as HTMLElement, 'Đề trộn');
-  expect(c.querySelector('tbody input')).toHaveValue(10);
+  expect(c.querySelector('tbody input')).toHaveValue(null);
   fireEvent.change(c.querySelector('#exam-total-questions')!, { target: { value: '7' } });
   expect(c.querySelector('tbody input')).toHaveValue(7);
   selectCustomOption(c.querySelector('#exam-allocation-mode') as HTMLElement, 'Tỷ lệ %');

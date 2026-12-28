@@ -334,6 +334,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/banks/{id}/merge-operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Merge Operations */
+        get: operations["list_merge_operations_api_v1_banks__id__merge_operations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/merge-operations/{id}/undo-preview": {
         parameters: {
             query?: never;
@@ -1884,6 +1901,23 @@ export interface components {
              */
             replace_explanation: boolean;
         };
+        /** MergeOperationSummary */
+        MergeOperationSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Changed Count */
+            changed_count: number;
+            /** Undone At */
+            undone_at?: string | null;
+        };
         /** MergeResult */
         MergeResult: {
             /**
@@ -1914,6 +1948,12 @@ export interface components {
             explanation: components["schemas"]["TextRun"][];
             /** Conflicts */
             conflicts: string[];
+            /** Source Number */
+            source_number?: string | null;
+            /** Proposed Answer Label */
+            proposed_answer_label?: string | null;
+            /** Question Preview */
+            question_preview?: string | null;
         };
         /** MoveRequest */
         MoveRequest: {
@@ -2338,6 +2378,14 @@ export interface components {
             current: unknown;
             /** Conflict */
             conflict: boolean;
+            /** Question Label */
+            question_label?: string | null;
+            /** Before Label */
+            before_label?: string | null;
+            /** After Label */
+            after_label?: string | null;
+            /** Current Label */
+            current_label?: string | null;
         };
         /** UndoPreview */
         UndoPreview: {
@@ -3585,6 +3633,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MergePreview"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_merge_operations_api_v1_banks__id__merge_operations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeOperationSummary"][];
                 };
             };
             /** @description Not Found */

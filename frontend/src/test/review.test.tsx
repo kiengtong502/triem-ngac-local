@@ -6,6 +6,7 @@ import type { components } from '../api/types';
 import ReviewWorkspace, { parseQuestionNumberQuery } from '../features/library/ReviewWorkspace';
 import CleanPreview from '../features/library/CleanPreview';
 import BankList from '../features/library/BankList';
+import SourcePanel from '../features/library/SourcePanel';
 import { selectCustomOption } from './selectHelper';
 
 type BankDetail = components['schemas']['BankDetail'];
@@ -827,5 +828,62 @@ describe('ReviewWorkspace & QuestionEditor', () => {
     await waitFor(() => {
       expect(card75).toHaveClass('q-doc-card-highlight');
     });
+  });
+
+  test('SourcePanel giữ nguyên tệp nguồn thứ 2 người dùng chọn dù activeSourceRefs đang trỏ về tệp 1', () => {
+    const doc1Id = '55555555-5555-5555-5555-555555555501';
+    const doc2Id = '55555555-5555-5555-5555-555555555502';
+    const sources: BankDetail['sources'] = [
+      {
+        id: doc1Id,
+        filename: '08A_de-khong-kem-dap-an.pdf',
+        role: 'questions',
+        kind: 'pdf',
+        sha256: 'aaa',
+        size_bytes: 2048,
+        page_count: 3,
+      },
+      {
+        id: doc2Id,
+        filename: '08B_dap-an-tach-rieng.pdf',
+        role: 'answer_key',
+        kind: 'pdf',
+        sha256: 'bbb',
+        size_bytes: 1024,
+        page_count: 2,
+      },
+    ];
+    const initialRefs = [{ document_id: doc1Id, block_ids: ['blk-1'], page: 2, bbox: null }];
+
+    const { rerender } = render(<SourcePanel sources={sources} activeSourceRefs={initialRefs} />);
+
+    const sourceSelect = screen.getByRole('combobox', { name: 'Tệp nguồn' });
+    expect(sourceSelect).toHaveAttribute('value', doc1Id);
+    expect(screen.getByAltText('Trang 2 của 08A_de-khong-kem-dap-an.pdf')).toBeInTheDocument();
+
+    selectCustomOption(sourceSelect, '08B_dap-an-tach-rieng.pdf (PDF)');
+
+    expect(sourceSelect).toHaveAttribute('value', doc2Id);
+    expect(screen.getByAltText('Trang 1 của 08B_dap-an-tach-rieng.pdf')).toBeInTheDocument();
+
+    // Rerender với mảng activeSourceRefs mới nhưng vẫn cùng document_id & page cũ -> không nhảy ngược về tệp 1
+    rerender(
+      <SourcePanel
+        sources={[...sources]}
+        activeSourceRefs={[{ document_id: doc1Id, block_ids: ['blk-1'], page: 2, bbox: null }]}
+      />,
+    );
+    expect(sourceSelect).toHaveAttribute('value', doc2Id);
+    expect(screen.getByAltText('Trang 1 của 08B_dap-an-tach-rieng.pdf')).toBeInTheDocument();
+
+    // Khi bấm Đối chiếu nguồn ở câu khác (page thay đổi) -> đồng bộ lại theo ref mới
+    rerender(
+      <SourcePanel
+        sources={sources}
+        activeSourceRefs={[{ document_id: doc1Id, block_ids: ['blk-2'], page: 3, bbox: null }]}
+      />,
+    );
+    expect(sourceSelect).toHaveAttribute('value', doc1Id);
+    expect(screen.getByAltText('Trang 3 của 08A_de-khong-kem-dap-an.pdf')).toBeInTheDocument();
   });
 });
