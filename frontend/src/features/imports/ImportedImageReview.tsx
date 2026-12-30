@@ -9,6 +9,7 @@ import ImageLightboxModal from '../../components/ImageLightboxModal';
 import Select from '../../components/Select';
 import { useHorizontalPaginationPill } from '../../lib/useHorizontalPaginationPill';
 import { usePaginationAnchor } from '../../lib/usePaginationAnchor';
+import { useReloadFeedback } from '../../lib/useReloadFeedback';
 import { buildPageSlots } from '../library/BankList';
 import { formatImportErrorCode } from '../library/issueLabels';
 import PdfRegionPicker, { type PdfRegionTarget } from './PdfRegionPicker';
@@ -44,6 +45,7 @@ export default function ImportedImageReview({
   hideHeading = false,
   externalEpoch = 0,
   hideReloadButton = false,
+  onReloadComplete,
 }: {
   bankId: string;
   importId: string;
@@ -52,8 +54,12 @@ export default function ImportedImageReview({
   hideHeading?: boolean;
   externalEpoch?: number;
   hideReloadButton?: boolean;
+  onReloadComplete?: (succeeded: boolean) => void;
 }) {
   const prefersReduced = useReducedMotion();
+  const reloadFeedback = useReloadFeedback();
+  const onReloadCompleteRef = useRef(onReloadComplete);
+  onReloadCompleteRef.current = onReloadComplete;
   const [page, setPage] = useState<Page | null>(null);
   const [state, setState] = useState('');
   const [offset, setOffset] = useState(0);
@@ -99,9 +105,11 @@ export default function ImportedImageReview({
 
   useEffect(() => {
     let active = true;
+    let succeeded = false;
     setImagePageLoading(true);
     void load()
       .then((data) => {
+        succeeded = true;
         if (active) {
           setPage(data);
           setLoadedImageOffset(offset);
@@ -112,12 +120,16 @@ export default function ImportedImageReview({
         if (active) setError(err instanceof Error ? err.message : 'Không thể tải ảnh từ tài liệu.');
       })
       .finally(() => {
-        if (active) setImagePageLoading(false);
+        if (active) {
+          setImagePageLoading(false);
+          reloadFeedback.finish(succeeded);
+          onReloadCompleteRef.current?.(succeeded);
+        }
       });
     return () => {
       active = false;
     };
-  }, [load, epoch, externalEpoch, offset, state]);
+  }, [load, epoch, externalEpoch, offset, state, reloadFeedback.finish]);
 
   useEffect(() => {
     let active = true;
@@ -220,12 +232,21 @@ export default function ImportedImageReview({
       type="button"
       className="btn"
       disabled={pending}
+      aria-busy={reloadFeedback.isReloading || undefined}
       title="Tải lại trạng thái và phiên bản"
       style={hideHeading ? { marginLeft: 'auto' } : undefined}
-      onClick={() => setEpoch((e) => e + 1)}
+      onClick={() => {
+        reloadFeedback.start();
+        setEpoch((e) => e + 1);
+      }}
     >
-      <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-      Tải lại
+      <RefreshCw
+        size={15}
+        strokeWidth={1.75}
+        aria-hidden="true"
+        className={reloadFeedback.isReloading ? 'reload-icon-spin' : undefined}
+      />
+      {reloadFeedback.label}
     </button>
   );
 
@@ -357,74 +378,74 @@ export default function ImportedImageReview({
           </div>
 
           <div ref={paginationBarRef} className="image-review-pagination-bar">
-            <span className="tabular field-hint">
-              Ảnh {imageStart}–{imageEnd} / {page.total}
-            </span>
-            {totalImagePages > 1 ? (
-              <nav
-                ref={imagePaginationNavRef}
-                className="pagination image-review-pagination"
-                aria-label="Phân trang ảnh tài liệu"
-              >
-                <button
-                  type="button"
-                  disabled={pending || currentImagePage <= 1}
-                  aria-label="Ảnh trước"
-                  onClick={() => {
-                    if (currentImagePage > 1) {
-                      captureImageAnchor();
-                      setOffset((n) => Math.max(0, n - IMAGE_PAGE_SIZE));
-                    }
-                  }}
+            <div className="image-review-pagination-row">
+              <span className="tabular field-hint">
+                Ảnh {imageStart}–{imageEnd} / {page.total}
+              </span>
+              {totalImagePages > 1 && (
+                <nav
+                  ref={imagePaginationNavRef}
+                  className="pagination image-review-pagination"
+                  aria-label="Phân trang ảnh tài liệu"
                 >
-                  <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-                {imagePageSlots.map((slot, idx) =>
-                  slot === '…' ? (
-                    <span key={`img-dots-${idx}`} className="dots" aria-hidden="true">
-                      …
-                    </span>
-                  ) : (
-                    <button
-                      key={slot}
-                      type="button"
-                      disabled={pending}
-                      aria-current={slot === currentImagePage ? 'page' : undefined}
-                      aria-label={`Trang ảnh ${slot}`}
-                      onClick={() => {
-                        const nextOffset = (slot - 1) * IMAGE_PAGE_SIZE;
-                        if (nextOffset !== offset) {
-                          captureImageAnchor();
-                          setOffset(nextOffset);
-                        }
-                      }}
-                    >
-                      {slot === currentImagePage && (
-                        <span className="pagination-active-bg" aria-hidden="true" />
-                      )}
-                      <span className="pagination-label">{slot}</span>
-                    </button>
-                  ),
-                )}
-                <button
-                  type="button"
-                  disabled={pending || currentImagePage >= totalImagePages}
-                  aria-label="Ảnh tiếp"
-                  onClick={() => {
-                    if (currentImagePage < totalImagePages) {
-                      captureImageAnchor();
-                      setOffset((n) => n + IMAGE_PAGE_SIZE);
-                    }
-                  }}
-                >
-                  <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              </nav>
-            ) : (
-              <span className="image-review-pagination-spacer" aria-hidden="true" />
-            )}
+                  <button
+                    type="button"
+                    disabled={pending || currentImagePage <= 1}
+                    aria-label="Ảnh trước"
+                    onClick={() => {
+                      if (currentImagePage > 1) {
+                        captureImageAnchor();
+                        setOffset((n) => Math.max(0, n - IMAGE_PAGE_SIZE));
+                      }
+                    }}
+                  >
+                    <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  {imagePageSlots.map((slot, idx) =>
+                    slot === '…' ? (
+                      <span key={`img-dots-${idx}`} className="dots" aria-hidden="true">
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={slot}
+                        type="button"
+                        disabled={pending}
+                        aria-current={slot === currentImagePage ? 'page' : undefined}
+                        aria-label={`Trang ảnh ${slot}`}
+                        onClick={() => {
+                          const nextOffset = (slot - 1) * IMAGE_PAGE_SIZE;
+                          if (nextOffset !== offset) {
+                            captureImageAnchor();
+                            setOffset(nextOffset);
+                          }
+                        }}
+                      >
+                        {slot === currentImagePage && (
+                          <span className="pagination-active-bg" aria-hidden="true" />
+                        )}
+                        <span className="pagination-label">{slot}</span>
+                      </button>
+                    ),
+                  )}
+                  <button
+                    type="button"
+                    disabled={pending || currentImagePage >= totalImagePages}
+                    aria-label="Ảnh tiếp"
+                    onClick={() => {
+                      if (currentImagePage < totalImagePages) {
+                        captureImageAnchor();
+                        setOffset((n) => n + IMAGE_PAGE_SIZE);
+                      }
+                    }}
+                  >
+                    <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </nav>
+              )}
+            </div>
 
-            <div className="image-review-pagination-group">
+            <div className="image-review-pagination-row">
               <span className="tabular field-hint">
                 Câu hỏi đích: {questionStart}–{questionEnd} / {total}
               </span>

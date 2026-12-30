@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { components } from '../api/types';
 import ReviewWorkspace, { parseQuestionNumberQuery } from '../features/library/ReviewWorkspace';
@@ -885,5 +885,148 @@ describe('ReviewWorkspace & QuestionEditor', () => {
     );
     expect(sourceSelect).toHaveAttribute('value', doc1Id);
     expect(screen.getByAltText('Trang 3 của 08A_de-khong-kem-dap-an.pdf')).toBeInTheDocument();
+  });
+
+  test('phân trang câu hỏi rút gọn với dấu ba chấm khi có nhiều trang', async () => {
+    const bank = { ...makeBank(), question_count: 1200 };
+    const question = makeQuestion();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+          return new Response(JSON.stringify(bank), { status: 200 });
+        }
+        if (url.includes('/questions?')) {
+          const parsed = new URL(url, 'http://localhost');
+          const offset = Number(parsed.searchParams.get('offset') ?? '0');
+          return new Response(
+            JSON.stringify({ items: [question], total: 1200, offset, limit: 50 }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/preview')) {
+          return new Response(JSON.stringify(makeCleanPreview()), { status: 200 });
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      }),
+    );
+
+    render(
+      <MemoryRouter>
+        <ReviewWorkspace bankId={BANK_ID} />
+      </MemoryRouter>,
+    );
+
+    const nav = await screen.findByRole('navigation', { name: 'Phân trang câu hỏi' });
+    expect(within(nav).getByRole('button', { name: 'Trang 1' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('button', { name: 'Trang 2' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Trang 24' })).toBeInTheDocument();
+    expect(within(nav).queryByRole('button', { name: 'Trang 3' })).not.toBeInTheDocument();
+    expect(nav.querySelectorAll('span.dots')).toHaveLength(1);
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Trang 24' }));
+    await waitFor(() =>
+      expect(within(nav).getByRole('button', { name: 'Trang 24' })).toHaveAttribute('aria-current', 'page'),
+    );
+    expect(within(nav).getByRole('button', { name: 'Trang 23' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Trang 1' })).toBeInTheDocument();
+    expect(within(nav).queryByRole('button', { name: 'Trang 2' })).not.toBeInTheDocument();
+    expect(nav.querySelectorAll('span.dots')).toHaveLength(1);
+  });
+
+  test('mở câu hỏi từ returnTo hiện nút Quay lại đề thi và tự điều hướng về sau khi lưu', async () => {
+    const bank = makeBank();
+    const question = makeQuestion();
+    const returnTo = '/exams/exam-return-1?revalidate=1';
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith(`/api/v1/banks/${BANK_ID}`) && method === 'GET') {
+        return new Response(JSON.stringify(bank), { status: 200 });
+      }
+      if (url.includes(`/api/v1/banks/${BANK_ID}/questions`) && method === 'GET') {
+        return new Response(JSON.stringify({ items: [question], total: 1 }), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/questions/${QUESTION_ID}/preview`)) {
+        return new Response(JSON.stringify(makeCleanPreview()), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/questions/${QUESTION_ID}/position`)) {
+        return Response.json({ index: 0, total: 1, previous_id: null, next_id: null });
+      }
+      if (url.endsWith(`/api/v1/questions/${QUESTION_ID}`) && method === 'PUT') {
+        const body = JSON.parse(String(init?.body));
+        return new Response(
+          JSON.stringify({ ...body.question, revision: body.revision + 1 }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    function ExamStub() {
+      const loc = useLocation();
+      return <div data-testid="returned-url">{loc.pathname + loc.search}</div>;
+    }
+
+    render(
+      <MemoryRouter
+        initialEntries={[
+          `/banks/${BANK_ID}?questionId=${QUESTION_ID}&returnTo=${encodeURIComponent(returnTo)}`,
+        ]}
+      >
+        <Routes>
+          <Route path="/banks/:bankId" element={<ReviewWorkspace />} />
+          <Route path="/exams/:examId" element={<ExamStub />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Quay lại đề thi' })).toBeInTheDocument();
+    const explanationInput = await screen.findByLabelText('Lời giải');
+    fireEvent.change(explanationInput, { target: { value: 'Đã sửa từ kiểm tra đề' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+
+    expect(await screen.findByTestId('returned-url')).toHaveTextContent(returnTo);
+  });
+
+  test('bỏ qua returnTo không an toàn (//evil.example) trong ReviewWorkspace', async () => {
+    const bank = makeBank();
+    const question = makeQuestion();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+          return new Response(JSON.stringify(bank), { status: 200 });
+        }
+        if (url.includes(`/api/v1/banks/${BANK_ID}/questions`)) {
+          return new Response(JSON.stringify({ items: [question], total: 1 }), { status: 200 });
+        }
+        if (url.endsWith(`/api/v1/questions/${QUESTION_ID}/preview`)) {
+          return new Response(JSON.stringify(makeCleanPreview()), { status: 200 });
+        }
+        if (url.endsWith(`/api/v1/questions/${QUESTION_ID}/position`)) {
+          return Response.json({ index: 0, total: 1, previous_id: null, next_id: null });
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      }),
+    );
+
+    render(
+      <MemoryRouter
+        initialEntries={[
+          `/banks/${BANK_ID}?questionId=${QUESTION_ID}&returnTo=${encodeURIComponent('//evil.example')}`,
+        ]}
+      >
+        <Routes>
+          <Route path="/banks/:bankId" element={<ReviewWorkspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByLabelText('Lời giải')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Quay lại đề thi' })).not.toBeInTheDocument();
   });
 });

@@ -1819,6 +1819,11 @@ export interface components {
              * @default 0
              */
             answer_entry_count: number;
+            /**
+             * Inline Answer Count
+             * @default 0
+             */
+            inline_answer_count?: number;
             /** Issue Count */
             issue_count: number;
             /** Error Code */
@@ -2348,6 +2353,11 @@ export interface components {
              * @default false
              */
             underline: boolean;
+            /**
+             * Italic
+             * @default false
+             */
+            italic?: boolean;
             /** Color */
             color?: string | null;
             /** Highlight */

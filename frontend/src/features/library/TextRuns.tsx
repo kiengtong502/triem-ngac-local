@@ -78,6 +78,7 @@ function hasSameFormat(a: TextRun, b: TextRun): boolean {
   return (
     Boolean(a.bold) === Boolean(b.bold) &&
     Boolean(a.underline) === Boolean(b.underline) &&
+    Boolean(a.italic) === Boolean(b.italic) &&
     normalizeColor(a.color) === normalizeColor(b.color) &&
     normalizeHighlight(a.highlight) === normalizeHighlight(b.highlight)
   );
@@ -140,6 +141,7 @@ export function TextRuns({
       {mergedRuns.map((run, runIndex) => {
         const style: CSSProperties = {};
         if (run.bold) style.fontWeight = 600;
+        if (run.italic) style.fontStyle = 'italic';
         if (run.underline) style.textDecoration = 'underline';
         const color = normalizeColor(run.color);
         if (color) style.color = color;

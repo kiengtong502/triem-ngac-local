@@ -361,4 +361,41 @@ describe('JobStatus', () => {
     );
     expect(screen.queryByRole('button', { name: /Ảnh từ tài liệu/ })).not.toBeInTheDocument();
   });
+
+  test('hiển thị inline_answer_count khi answer_entry_count bằng 0 và không hiện nút Mở ghép đáp án', async () => {
+    const fetchMock = vi.fn(async () => {
+      const status: ImportStatus = {
+        id: JOB_Q_ID,
+        bank_id: BANK_ID,
+        role: 'questions',
+        filename: 'de-inline-dap-an.docx',
+        state: 'succeeded',
+        processed_units: 1,
+        total_units: 1,
+        imported_count: 20,
+        answer_entry_count: 0,
+        inline_answer_count: 18,
+        issue_count: 0,
+        error_code: null,
+        image_counts: { applied: 0, pending: 0, blocked: 0, ignored: 0 },
+        image_discovery: { state: 'done', issues: [] },
+      };
+      return new Response(JSON.stringify(status), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={[`/imports/${JOB_Q_ID}`]}>
+        <Routes>
+          <Route path="/imports/:jobId" element={<JobStatus />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('de-inline-dap-an.docx')).toBeInTheDocument();
+    expect(screen.getByText('20')).toBeInTheDocument();
+    expect(screen.getByText('18')).toBeInTheDocument();
+    expect(screen.getByText('Đáp án đã đọc/ghép')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Mở ghép đáp án' })).not.toBeInTheDocument();
+  });
 });

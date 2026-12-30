@@ -1,7 +1,7 @@
 import { BarChart3, ListChecks, Play, Save, Send } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import type { components } from '../../api/types';
 import { setExamBreadcrumb } from '../../components/AppShell';
@@ -165,6 +165,8 @@ export default function ExamBuilder({
 }) {
   const params = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const revalidatedExamRef = useRef<string | null>(null);
   const auth = useOptionalAuth();
   const isLocalMode = auth?.authMode === 'local';
   const reducedMotion = useReducedMotion();
@@ -518,6 +520,35 @@ export default function ExamBuilder({
       setSaving(false);
     }
   }
+
+  const shouldRevalidate = searchParams.get('revalidate') === '1';
+
+  useEffect(() => {
+    if (!exam?.id || !shouldRevalidate) return;
+    const targetExamId = exam.id;
+    const targetRevision = exam.revision;
+    if (revalidatedExamRef.current === targetExamId) return;
+    revalidatedExamRef.current = targetExamId;
+
+    setValidating(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete('revalidate');
+    setSearchParams(next, { replace: true });
+
+    void api<ExamValidationReport>(`/api/v1/exams/${targetExamId}/validate`, {
+      method: 'POST',
+      body: JSON.stringify({ revision: targetRevision }),
+    })
+      .then((report) => {
+        setValidationReport(report);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof ApiError ? err.message : 'Không thể kiểm tra đề.');
+      })
+      .finally(() => {
+        setValidating(false);
+      });
+  }, [exam?.id, exam?.revision, shouldRevalidate, searchParams, setSearchParams]);
 
   async function saveBeforeAction() {
     if (isCreateMode || !exam) return null;
@@ -1177,7 +1208,11 @@ export default function ExamBuilder({
         <section className="surface stack">{formContent}</section>
 
         {effectiveBankId && (
-          <ExamValidationPanel bankId={effectiveBankId} report={validationReport} />
+          <ExamValidationPanel
+            bankId={effectiveBankId}
+            report={validationReport}
+            returnTo={exam?.id ? `/exams/${exam.id}?revalidate=1` : undefined}
+          />
         )}
       </div>
 

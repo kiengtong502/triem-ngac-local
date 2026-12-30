@@ -39,12 +39,14 @@ import Select from '../../components/Select';
 import ImportForm from '../imports/ImportForm';
 import { useHorizontalPaginationPill } from '../../lib/useHorizontalPaginationPill';
 import { usePaginationAnchor } from '../../lib/usePaginationAnchor';
+import { useReloadFeedback } from '../../lib/useReloadFeedback';
 import ImportedImageReview from '../imports/ImportedImageReview';
 import type { PdfRegionTarget } from '../imports/PdfRegionPicker';
 import MergeReview from '../imports/MergeReview';
 import UnclassifiedPanel from '../imports/UnclassifiedPanel';
 import UndoReview from '../imports/UndoReview';
 import CleanPreview, { CHOICE_LETTERS, choiceContent } from './CleanPreview';
+import { buildPageSlots } from './BankList';
 import { buildExplanationImages, filterNonInlineImages } from './inlineImages';
 import { formatQuestionIssueBadge } from './issueLabels';
 import QuestionEditor, { type QuestionEditorSaveState } from './QuestionEditor';
@@ -183,12 +185,18 @@ function jobHasImageTray(job: ImportStatus): boolean {
   return false;
 }
 
+function parseSafeReturnTo(raw: string | null): string | null {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return null;
+  return raw;
+}
+
 export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: string }) {
   const params = useParams();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const bankId = propBankId ?? params.bankId ?? '';
   const requestedQuestionId = searchParams.get('questionId');
+  const requestedReturnTo = parseSafeReturnTo(searchParams.get('returnTo'));
   const requestedTab = parseTabParam(searchParams.get('tab'));
   const requestedImportId = searchParams.get('importId') ?? '';
 
@@ -224,6 +232,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
 
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(Boolean(requestedQuestionId));
+  const [returnToPath, setReturnToPath] = useState<string | null>(requestedReturnTo);
   const [deepLinkedQuestion, setDeepLinkedQuestion] = useState<QuestionDraft | null>(null);
   const [editorDirty, setEditorDirty] = useState(false);
   const [editorSaveState, setEditorSaveState] = useState<{
@@ -242,6 +251,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
   const [imageJobs, setImageJobs] = useState<ImportStatus[]>([]);
   const [imageImportId, setImageImportId] = useState('');
   const [imageReloadEpoch, setImageReloadEpoch] = useState(0);
+  const imageReloadFeedback = useReloadFeedback();
   const [pendingRegionTarget, setPendingRegionTarget] = useState<PdfRegionTarget | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chapterError, setChapterError] = useState<string | null>(null);
@@ -398,6 +408,12 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
       setActiveTab(requestedTab);
     }
   }, [requestedTab]);
+
+  useEffect(() => {
+    if (requestedReturnTo) {
+      setReturnToPath(requestedReturnTo);
+    }
+  }, [requestedReturnTo]);
 
   // Ctrl+K / Cmd+K shortcut to focus question search
   useEffect(() => {
@@ -1129,12 +1145,20 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     if (drawerOpen && !mayDiscard()) return;
     setDrawerOpen(false);
     setActiveTab(nextTab);
-    if (searchParams.has('tab') || (nextTab !== 'merge' && searchParams.has('importId'))) {
+    if (nextTab !== 'editor') {
+      setReturnToPath(null);
+    }
+    if (
+      searchParams.has('tab') ||
+      (nextTab !== 'merge' && searchParams.has('importId')) ||
+      (nextTab !== 'editor' && searchParams.has('returnTo'))
+    ) {
       const next = new URLSearchParams(searchParams);
       if (nextTab === 'editor') {
         next.delete('tab');
       } else {
         next.set('tab', nextTab);
+        next.delete('returnTo');
       }
       if (nextTab !== 'merge') {
         next.delete('importId');
@@ -1166,9 +1190,11 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     setEditorDirty(false);
     setEditorSaveState({ saveState: 'clean', imagePending: false });
     setDrawerOpen(false);
-    if (requestedQuestionId) {
+    setReturnToPath(null);
+    if (requestedQuestionId || searchParams.has('returnTo')) {
       const next = new URLSearchParams(searchParams);
       next.delete('questionId');
+      next.delete('returnTo');
       setSearchParams(next, { replace: true });
     }
   }
@@ -1382,6 +1408,12 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     setQuestions((prev) => prev.map((q) => (q.id === updated.id ? updated : q)));
     setDeepLinkedQuestion((prev) => (prev && prev.id === updated.id ? updated : prev));
     setPreviewRefreshKey((k) => k + 1);
+    if (returnToPath) {
+      const target = returnToPath;
+      setReturnToPath(null);
+      navigate(target);
+      return;
+    }
     if (selectedQuestion && updated.chapter_id !== selectedQuestion.chapter_id) {
       void showStructureResult(updated.id, updated.chapter_id, updated).catch((err) =>
         setStructureError(
@@ -1412,7 +1444,9 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
         body: JSON.stringify(payload),
       });
       handleQuestionSaved(updated);
-      setEditorSession((value) => value + 1);
+      if (!returnToPath) {
+        setEditorSession((value) => value + 1);
+      }
     } catch (err: unknown) {
       setStructureError(
         err instanceof ApiError
@@ -1426,6 +1460,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
 
   const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
   const totalPages = Math.max(1, Math.ceil(totalQuestions / PAGE_SIZE));
+  const questionPageSlots = buildPageSlots(currentPage, totalPages);
 
   const view: 'questions' | 'flow' | 'unclassified' =
     activeTab === 'editor' ? 'questions' : activeTab === 'unclassified' ? 'unclassified' : 'flow';
@@ -1623,11 +1658,20 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                   <button
                     type="button"
                     className="btn"
+                    aria-busy={imageReloadFeedback.isReloading || undefined}
                     title="Tải lại trạng thái và phiên bản"
-                    onClick={() => setImageReloadEpoch((n) => n + 1)}
+                    onClick={() => {
+                      imageReloadFeedback.start();
+                      setImageReloadEpoch((n) => n + 1);
+                    }}
                   >
-                    <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-                    Tải lại
+                    <RefreshCw
+                      size={15}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      className={imageReloadFeedback.isReloading ? 'reload-icon-spin' : undefined}
+                    />
+                    {imageReloadFeedback.label}
                   </button>
                 )}
               </div>
@@ -1655,6 +1699,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                       hideHeading
                       externalEpoch={imageReloadEpoch}
                       hideReloadButton
+                      onReloadComplete={imageReloadFeedback.finish}
                     />
                   )}
                 </>
@@ -2101,14 +2146,21 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                 >
                   <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
                 </button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => {
-                  const targetOffset = (pageNum - 1) * PAGE_SIZE;
+                {questionPageSlots.map((slot, idx) => {
+                  if (slot === '…') {
+                    return (
+                      <span key={`q-dots-${idx}`} className="dots" aria-hidden="true">
+                        …
+                      </span>
+                    );
+                  }
+                  const targetOffset = (slot - 1) * PAGE_SIZE;
                   return (
                     <button
-                      key={pageNum}
+                      key={slot}
                       type="button"
-                      aria-current={pageNum === currentPage ? 'page' : undefined}
-                      aria-label={`Trang ${pageNum}`}
+                      aria-current={slot === currentPage ? 'page' : undefined}
+                      aria-label={`Trang ${slot}`}
                       onClick={() => {
                         if (mayDiscard() && !structurePending && targetOffset !== offset) {
                           captureQuestionAnchor();
@@ -2116,10 +2168,10 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                         }
                       }}
                     >
-                      {pageNum === currentPage && (
+                      {slot === currentPage && (
                         <span className="pagination-active-bg" aria-hidden="true" />
                       )}
-                      <span className="pagination-label">{pageNum}</span>
+                      <span className="pagination-label">{slot}</span>
                     </button>
                   );
                 })}
@@ -2284,6 +2336,22 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
           }
         >
           <div className="actions position-actions" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
+            {returnToPath && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={structurePending}
+                onClick={() => {
+                  if (!mayDiscard()) return;
+                  const target = returnToPath;
+                  setReturnToPath(null);
+                  navigate(target);
+                }}
+              >
+                <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+                Quay lại đề thi
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-sm"

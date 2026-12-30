@@ -135,3 +135,89 @@ test('thumbnail_opens_inplace_modal_and_returns_focus_without_blank_link', async
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(trigger).toHaveFocus();
 });
+
+test('renders_two_separate_pagination_rows_without_spacer', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      new Response(
+        JSON.stringify(
+          url.includes('/questions')
+            ? { items: [question], total: 1200 }
+            : { ...page, total: 25 },
+        ),
+      ),
+    ),
+  );
+  const { container } = render(<ImportedImageReview bankId="bank" importId="job" />);
+  await screen.findByText(/Ảnh 1–/);
+
+  const bar = container.querySelector('.image-review-pagination-bar');
+  expect(bar).not.toBeNull();
+  expect(bar!.querySelector('.image-review-pagination-spacer')).toBeNull();
+
+  const rows = bar!.querySelectorAll('.image-review-pagination-row');
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toHaveTextContent(/Ảnh 1–/);
+  expect(within(rows[0] as HTMLElement).getByRole('navigation', { name: 'Phân trang ảnh tài liệu' })).toBeInTheDocument();
+  expect(rows[1]).toHaveTextContent(/Câu hỏi đích: 1–/);
+  expect(within(rows[1] as HTMLElement).getByRole('navigation', { name: 'Phân trang câu hỏi đích' })).toBeInTheDocument();
+});
+
+test('reload_button_shows_spinning_loading_then_done_feedback', async () => {
+  vi.useFakeTimers();
+  try {
+    let resolveReload: ((value: Response) => void) | null = null;
+    let imageCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (String(url).includes('/questions')) {
+          return Promise.resolve(new Response(JSON.stringify({ items: [question], total: 1 })));
+        }
+        imageCalls += 1;
+        if (imageCalls === 2) {
+          return new Promise<Response>((resolve) => {
+            resolveReload = resolve;
+          });
+        }
+        return Promise.resolve(new Response(JSON.stringify(page)));
+      }),
+    );
+
+    const { act } = await import('@testing-library/react');
+    render(<ImportedImageReview bankId="bank" importId="job" />);
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const reloadBtn = screen.getByRole('button', { name: 'Tải lại' });
+    fireEvent.click(reloadBtn);
+
+    expect(reloadBtn).toHaveTextContent('Đang tải…');
+    expect(reloadBtn.querySelector('.reload-icon-spin')).not.toBeNull();
+
+    await act(async () => {
+      resolveReload?.(new Response(JSON.stringify(page)));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+
+    expect(reloadBtn).toHaveTextContent('Đã tải lại');
+    expect(reloadBtn.querySelector('.reload-icon-spin')).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+
+    expect(reloadBtn).toHaveTextContent('Tải lại');
+  } finally {
+    vi.useRealTimers();
+  }
+});

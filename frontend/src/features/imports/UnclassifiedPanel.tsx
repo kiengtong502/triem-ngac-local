@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, createRequestId } from '../../api/client';
 import type { components } from '../../api/types';
 import Select from '../../components/Select';
+import { useReloadFeedback } from '../../lib/useReloadFeedback';
 import { formatBlockKind } from '../library/issueLabels';
 import { plainTextToRuns, runsToPlainText, TextRuns } from '../library/TextRuns';
 
@@ -35,6 +36,7 @@ export default function UnclassifiedPanel({
   const [choiceA, setChoiceA] = useState('');
   const [choiceB, setChoiceB] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const reloadFeedback = useReloadFeedback();
 
   useEffect(() => {
     if (!chapterId && chapters[0]) {
@@ -42,7 +44,11 @@ export default function UnclassifiedPanel({
     }
   }, [chapters, chapterId]);
 
-  async function loadBlocks() {
+  async function loadBlocks(manual = false) {
+    if (manual) {
+      reloadFeedback.start();
+    }
+    let succeeded = false;
     setLoading(true);
     setError(null);
     try {
@@ -51,12 +57,16 @@ export default function UnclassifiedPanel({
       );
       setBlocks(page.items);
       setTotal(page.total);
+      succeeded = true;
     } catch (err: unknown) {
       setError(
         err instanceof ApiError ? err.message : 'Không thể tải danh sách khối chưa phân loại.',
       );
     } finally {
       setLoading(false);
+      if (manual) {
+        reloadFeedback.finish(succeeded);
+      }
     }
   }
 
@@ -144,9 +154,19 @@ export default function UnclassifiedPanel({
     <section className="surface stack" aria-label="Khối chưa phân loại">
       <div className="section-head" style={{ margin: 0 }}>
         <h2>Khối chưa phân loại ({total})</h2>
-        <button type="button" className="btn btn-sm" onClick={() => void loadBlocks()}>
-          <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-          Tải lại
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-busy={reloadFeedback.isReloading || undefined}
+          onClick={() => void loadBlocks(true)}
+        >
+          <RefreshCw
+            size={15}
+            strokeWidth={1.75}
+            aria-hidden="true"
+            className={reloadFeedback.isReloading ? 'reload-icon-spin' : undefined}
+          />
+          {reloadFeedback.label}
         </button>
       </div>
       <p className="muted" style={{ margin: 0 }}>

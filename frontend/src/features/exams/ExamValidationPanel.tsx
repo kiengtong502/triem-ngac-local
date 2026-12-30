@@ -1,4 +1,4 @@
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import type { components } from '../../api/types';
 import { formatValidationMessage } from '../library/issueLabels';
 
@@ -11,14 +11,32 @@ export interface ValidationReportDisplay {
   warnings: ExamValidationWarning[];
 }
 
+function sanitizeReturnTo(target: string | undefined, bankId: string): string | null {
+  if (!target || !target.startsWith('/') || target.startsWith('//')) return null;
+  if (target === `/banks/${bankId}`) return null;
+  return target;
+}
+
 export default function ExamValidationPanel({
   bankId,
   report,
+  returnTo,
 }: {
   bankId: string;
   report: ValidationReportDisplay | null;
+  returnTo?: string;
 }) {
+  const location = useLocation();
   if (!report) return null;
+
+  const fallbackReturnTo = /^\/exams\/[^/]+$/.test(location.pathname)
+    ? `${location.pathname}?revalidate=1`
+    : location.pathname;
+  const safeReturnTo = sanitizeReturnTo(returnTo ?? fallbackReturnTo, bankId);
+  const editQuestionHref = (questionId: string) =>
+    `/banks/${bankId}?questionId=${questionId}${
+      safeReturnTo ? `&returnTo=${encodeURIComponent(safeReturnTo)}` : ''
+    }`;
 
   const hasBlocking = report.blocking_issues.length > 0;
   const hasWarnings = report.warnings.length > 0;
@@ -72,7 +90,7 @@ export default function ExamValidationPanel({
                   )}
                 </div>
                 {issue.question_id && (
-                  <Link to={`/banks/${bankId}?questionId=${issue.question_id}`} className="btn btn-sm">
+                  <Link to={editQuestionHref(issue.question_id)} className="btn btn-sm">
                     Mở câu để sửa
                   </Link>
                 )}
@@ -108,7 +126,7 @@ export default function ExamValidationPanel({
                 </div>
                 {!report.blocking_issues.some((issue) => issue.question_id === warning.question_id) && (
                   <Link
-                    to={`/banks/${bankId}?questionId=${warning.question_id}`}
+                    to={editQuestionHref(warning.question_id)}
                     className="btn btn-sm"
                   >
                     Mở câu để sửa

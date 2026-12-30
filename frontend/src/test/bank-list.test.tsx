@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { components } from '../api/types';
-import BankList from '../features/library/BankList';
+import BankList, { buildPageSlots } from '../features/library/BankList';
 import ImportForm from '../features/imports/ImportForm';
 import { selectCustomOption } from './selectHelper';
 
@@ -245,4 +245,16 @@ test('search #429, honest sort #317, view toggle #308, and static pagination #44
   fireEvent.click(screen.getByRole('button', { name: 'Xóa tìm kiếm' }));
   expect(search).toHaveValue('');
   expect(document.querySelectorAll('#bank-collection .bank-item')).toHaveLength(6);
+});
+
+test('buildPageSlots uses compact [curr-1, curr, curr+1] window with boundary ellipses', () => {
+  expect(buildPageSlots(1, 1)).toEqual([1]);
+  expect(buildPageSlots(3, 5)).toEqual([1, 2, 3, 4, 5]);
+  expect(buildPageSlots(1, 24)).toEqual([1, 2, '…', 24]);
+  expect(buildPageSlots(2, 24)).toEqual([1, 2, 3, '…', 24]);
+  expect(buildPageSlots(3, 24)).toEqual([1, 2, 3, 4, '…', 24]);
+  expect(buildPageSlots(4, 24)).toEqual([1, '…', 3, 4, 5, '…', 24]);
+  expect(buildPageSlots(22, 24)).toEqual([1, '…', 21, 22, 23, 24]);
+  expect(buildPageSlots(23, 24)).toEqual([1, '…', 22, 23, 24]);
+  expect(buildPageSlots(24, 24)).toEqual([1, '…', 23, 24]);
 });

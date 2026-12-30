@@ -2840,6 +2840,10 @@ input[type='radio'] {
   }
 }
 
+.reload-icon-spin {
+  animation: spin 0.7s linear infinite;
+}
+
 .password-meter {
   display: flex;
   gap: 6px;
@@ -7078,40 +7082,29 @@ li.attempt-choice {
 }
 
 .image-review-pagination-bar {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.image-review-pagination-group {
+.image-review-pagination-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-self: end;
-  gap: 8px 12px;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
 .pagination.image-review-pagination {
   margin-top: 0;
   justify-content: flex-start;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 @media (max-width: 767px) {
-  .image-review-pagination-bar {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .image-review-pagination-spacer {
-    display: none;
-  }
-
-  .image-review-pagination-group {
-    justify-self: auto;
+  .pagination.image-review-pagination {
+    flex-wrap: wrap;
   }
 }
 
@@ -8081,7 +8074,8 @@ li.attempt-choice {
   }
 
   .u032-zone .u032-dash rect,
-  .spinner {
+  .spinner,
+  .reload-icon-spin {
     animation: none !important;
   }
 

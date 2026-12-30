@@ -227,7 +227,11 @@ export default function JobStatus({ jobId: propJobId }: { jobId?: string }) {
               </div>
             )}
             <div className="stat-box">
-              <div className="stat-num tabular">{status.answer_entry_count ?? 0}</div>
+              <div className="stat-num tabular">
+                {status.role === 'answer_key'
+                  ? (status.answer_entry_count ?? 0)
+                  : Math.max(status.answer_entry_count ?? 0, status.inline_answer_count ?? 0)}
+              </div>
               <div className="stat-lbl">
                 {status.role === 'answer_key' ? 'Đáp án đã đọc' : 'Đáp án đã đọc/ghép'}
               </div>

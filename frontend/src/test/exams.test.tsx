@@ -7,6 +7,7 @@ import { LOCAL_USER_EMAIL } from '../api/system';
 import { AuthProvider } from '../features/auth/AuthContext';
 import ExamBuilder from '../features/exams/ExamBuilder';
 import ExamList from '../features/exams/ExamList';
+import ExamValidationPanel from '../features/exams/ExamValidationPanel';
 import { selectCustomOption } from './selectHelper';
 
 type BankDetail = components['schemas']['BankDetail'];
@@ -305,7 +306,10 @@ test('khi công bố bị chặn 422 hiển thị ExamValidationPanel với nút
 
   expect(await screen.findByText(/Câu hỏi chưa có đáp án đúng/i)).toBeInTheDocument();
   const fixLink = screen.getByRole('link', { name: /Mở câu để sửa/i });
-  expect(fixLink).toHaveAttribute('href', `/banks/${BANK_ID}?questionId=${QUESTION_ID}`);
+  expect(fixLink).toHaveAttribute(
+    'href',
+    `/banks/${BANK_ID}?questionId=${QUESTION_ID}&returnTo=${encodeURIComponent(`/exams/${EXAM_ID}?revalidate=1`)}`,
+  );
   expect(screen.getByText(/Lựa chọn tham chiếu chữ cái A\/B\/C\/D/i)).toBeInTheDocument();
   await waitFor(() => {
     expect(screen.getByRole('alert')).toHaveTextContent('Đề còn lỗi cần sửa trước khi công bố.');
@@ -958,4 +962,96 @@ test('ExamBuilder displays bank/chapter question counts and warns when mixed cou
   expect(ch1Resolved).toHaveTextContent('7 / 5 câu');
   expect(ch1Resolved).toHaveTextContent('vượt quá số câu hiện có');
   expect(ch1Resolved.style.color).toBe('var(--danger)');
+});
+
+test('ExamValidationPanel không gắn returnTo không hợp lệ hoặc trùng /banks/:bankId', () => {
+  const report = {
+    blocking_issues: [
+      {
+        code: 'missing_answer',
+        message: 'Chưa có đáp án đúng.',
+        question_id: QUESTION_ID,
+        chapter_id: CH1_ID,
+      },
+    ],
+    warnings: [],
+  };
+  for (const invalidTarget of ['//evil.example', 'https://evil.example', `/banks/${BANK_ID}`]) {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={[`/exams/${EXAM_ID}`]}>
+        <ExamValidationPanel bankId={BANK_ID} report={report} returnTo={invalidTarget} />
+      </MemoryRouter>,
+    );
+    const fixLink = screen.getByRole('link', { name: /Mở câu để sửa/i });
+    expect(fixLink).toHaveAttribute('href', `/banks/${BANK_ID}?questionId=${QUESTION_ID}`);
+    unmount();
+  }
+});
+
+test('ExamBuilder mở với ?revalidate=1 tự gọi /validate, cập nhật báo cáo và xóa revalidate khỏi URL', async () => {
+  const bank = makeBank();
+  const exam = {
+    ...makeExam(),
+    latest_validation: {
+      valid: false,
+      blocking_issues: [
+        {
+          code: 'missing_answer',
+          message: 'Câu hỏi chưa có đáp án đúng.',
+          question_id: QUESTION_ID,
+          chapter_id: CH1_ID,
+        },
+      ],
+      warnings: [],
+    },
+  };
+  let validateCalls = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockImplementation((input: string, init?: RequestInit) => {
+      if (input === `/api/v1/exams/${EXAM_ID}` && (!init?.method || init.method === 'GET')) {
+        return Promise.resolve(new Response(JSON.stringify(exam)));
+      }
+      if (input === `/api/v1/banks/${BANK_ID}`) {
+        return Promise.resolve(new Response(JSON.stringify(bank)));
+      }
+      if (input === `/api/v1/exams/${EXAM_ID}/attempts`) {
+        return Promise.resolve(new Response(JSON.stringify([])));
+      }
+      if (input === `/api/v1/exams/${EXAM_ID}/validate` && init?.method === 'POST') {
+        validateCalls += 1;
+        return Promise.resolve(
+          new Response(JSON.stringify({ valid: true, blocking_issues: [], warnings: [] })),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 404 }));
+    }),
+  );
+
+  function LocationProbe() {
+    const loc = useLocation();
+    return <div data-testid="loc-search">{loc.search}</div>;
+  }
+
+  render(
+    <MemoryRouter initialEntries={[`/exams/${EXAM_ID}?revalidate=1`]}>
+      <Routes>
+        <Route
+          path="/exams/:examId"
+          element={
+            <>
+              <ExamBuilder />
+              <LocationProbe />
+            </>
+          }
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  expect(await screen.findByText('Đề hợp lệ, không có lỗi chặn công bố.')).toBeInTheDocument();
+  expect(validateCalls).toBe(1);
+  await waitFor(() => {
+    expect(screen.getByTestId('loc-search')).toHaveTextContent('');
+  });
 });

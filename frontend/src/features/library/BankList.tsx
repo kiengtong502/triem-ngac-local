@@ -61,16 +61,24 @@ function prefersReducedMotion(): boolean {
 }
 
 export function buildPageSlots(current: number, total: number): Array<number | '…'> {
-  if (total <= 7) {
+  if (total <= 5) {
     return Array.from({ length: total }, (_, idx) => idx + 1);
   }
-  if (current <= 4) {
-    return [1, 2, 3, 4, 5, '…', total];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  const slots: Array<number | '…'> = [1];
+
+  if (start > 2) {
+    slots.push('…');
   }
-  if (current >= total - 3) {
-    return [1, '…', total - 4, total - 3, total - 2, total - 1, total];
+  for (let page = start; page <= end; page += 1) {
+    slots.push(page);
   }
-  return [1, '…', current - 1, current, current + 1, '…', total];
+  if (end < total - 1) {
+    slots.push('…');
+  }
+  slots.push(total);
+  return slots;
 }
 
 export default function BankList({ onBanksLoaded }: BankListProps) {
