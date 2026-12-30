@@ -774,3 +774,157 @@ def test_tall_brackets_systems_piecewise_and_matrices(tmp_path):
     assert len(math_occs) == 4
     assert all(o.png and not o.error_code for o in math_occs)
     assert vector_occs == []
+
+
+def test_symbol_bullet_pua_is_normalized_and_not_flagged_as_math(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+
+    pdf = importlib.import_module('app.imports.readers.pdf')
+    assert pdf._normalize_char_text('\uf0b7') == '•'
+    assert pdf._is_encoding_error('\uf0b7') is False
+    assert pdf._is_encoding_error('\uf0a7') is False
+    assert pdf._is_encoding_error('\ue001') is True
+    assert pdf._is_encoding_error('\ufffd') is True
+    assert pdf._is_encoding_error('(cid:12)') is True
+
+    font = _ensure_unicode_font()
+    path = tmp_path / 'symbol_bullet.pdf'
+    c = Canvas(str(path), pagesize=(600, 800))
+    c.setFont(font, 12)
+    c.drawString(40, 740, 'X File KHÔNG CÓ đáp án sẵn trong từng câu hỏi')
+    c.drawString(40, 710, 'Câu 1: Nội dung lý thuyết?')
+    c.drawString(40, 690, 'A. Một')
+    c.drawString(40, 670, 'B. Hai')
+    c.save()
+    _patch_tounicode(path, 'F0B7')
+
+    document = pdf.read_pdf(path, uuid4())
+    assert not any(w.code == 'pdf_complex_math_suspected' for w in document.warnings)
+    full_text = '\n'.join(''.join(r.text for r in b.runs) for b in document.blocks)
+    assert '• File KHÔNG CÓ đáp án sẵn' in full_text
+    assert '\uf0b7' not in full_text
+
+
+def test_dates_blanks_and_underlined_prose_do_not_trigger_math_false_positives(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+
+    pdf = importlib.import_module('app.imports.readers.pdf')
+    font = _ensure_unicode_font()
+    path = tmp_path / 'prose_false_positive_guards.pdf'
+    c = Canvas(str(path), pagesize=(600, 800))
+    c.setFillColorRGB(0, 0, 0)
+    c.setStrokeColorRGB(0, 0, 0)
+    c.setFont(font, 14)
+
+    # Stacked choices ending with parenthesized dates at aligned X positions.
+    c.drawString(40, 730, 'Câu 1: Hiệp ước nào mở đầu?')
+    c.drawString(40, 710, 'A. Hiệp ước Patơnốt (6/6/1884)')
+    c.drawString(40, 692, 'B. Hiệp ước Nhâm Tuất (5/6/1862)')
+    c.drawString(40, 674, 'C. Hiệp ước Giáp Tuất (15/3/1874)')
+    c.drawString(40, 656, 'D. Hiệp ước Quý Mùi (25/8/1883)')
+
+    # Stacked month/year choices.
+    c.drawString(40, 616, 'Câu 2: Văn kiện nào ban hành trước?')
+    c.drawString(40, 598, 'A. Cương lĩnh chính trị đầu tiên của Đảng (2/1930)')
+    c.drawString(40, 580, 'B. Luận cương chính trị đầu tiên của Đảng (10/1930)')
+    c.drawString(40, 562, 'C. Thư gửi các cấp đảng bộ (12-1930)')
+
+    # Stacked fill-in-the-blank parentheses across lines.
+    c.drawString(40, 520, 'Câu 3: Điền từ còn thiếu vào (_____)?')
+    c.drawString(40, 502, 'Phù hợp với (_____) của Việt Nam và (_____) lịch sử')
+    c.drawString(40, 484, '(Đảng Cộng sản Việt Nam (2011), Văn kiện Đại hội XI)')
+
+    # Underlined Vietnamese prose ("không phải") directly above another prose line.
+    c.drawString(40, 430, 'Câu 4: Ý nghĩa nào sau đây không phải của phong trào 1930 - 1931?')
+    c.rect(225, 427.5, 68, 1.3, fill=1, stroke=0)
+    c.drawString(40, 412, 'A. Là cuộc tập dượt đầu tiên chuẩn bị cho Tổng khởi nghĩa tháng Tám')
+    c.drawString(40, 394, 'B. Khẳng định đường lối lãnh đạo đúng đắn của Đảng')
+    c.save()
+
+    document = pdf.read_pdf(path, uuid4())
+    warnings = [w for w in document.warnings if w.code == 'pdf_complex_math_suspected']
+    assert warnings == []
+
+
+def test_parenthesized_year_at_page_midpoint_does_not_trigger_false_column_split(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+    from app.imports.parser import parse_document
+
+    pdf = importlib.import_module('app.imports.readers.pdf')
+    font = _ensure_unicode_font()
+    path = tmp_path / 'year_midpoint.pdf'
+    c = Canvas(str(path), pagesize=(600, 800))
+    c.setFillColorRGB(0, 0, 0)
+    c.setFont(font, 13)
+
+    # Line 2 deliberately starts with "1965)" on the left and places "68)" right at/across mid=300
+    # with zero gutter (simulating "(1965-1968)" in CĐA page 97).
+    c.drawString(50, 720, 'Câu 273: Điểm giống nhau giữa chiến lược chiến tranh đặc biệt (1961-')
+    left_part = '1965) và chiến tranh cục bộ (1965-19'
+    right_part = '68) của Mỹ ở Việt Nam là gì?'
+    left_w = c.stringWidth(left_part, font, 13)
+    start_x = 300.0 - left_w  # puts "19" ending right at mid=300 and "68)" starting right at mid=300
+    c.drawString(start_x, 700, left_part + right_part)
+    c.drawString(50, 680, 'A. Phá hoại miền Bắc bằng không quân và hải quân hiện đại của Mỹ')
+    c.drawString(50, 660, 'B. Đều là loại hình chiến tranh xâm lược thực dân mới của đế quốc Mỹ')
+    c.drawString(50, 640, 'C. Đều mở rộng chiến tranh ra toàn cõi Đông Dương ngay từ ban đầu')
+    c.drawString(50, 620, 'D. Đều sử dụng quân viễn chinh Mỹ làm lực lượng nòng cốt chủ yếu')
+
+    c.drawString(50, 580, 'Câu 274: Chiến thắng nào mở đầu cao trào tìm Mỹ mà đánh trên chiến trường?')
+    c.drawString(50, 560, 'A. Chiến thắng Ấp Bắc (1-1963) làm phá sản chiến thuật trực thăng vận')
+    c.drawString(50, 540, 'B. Chiến thắng Bình Giã (12-1964) trên địa bàn miền Đông Nam Bộ')
+    c.drawString(50, 520, 'C. Chiến thắng Vạn Tường (8-1965) tại tỉnh Quảng Ngãi miền Trung')
+    c.drawString(50, 500, 'D. Chiến thắng Núi Thành (5-1965) mở đầu đánh Mỹ của quân dân ta')
+    c.save()
+
+    doc = pdf.read_pdf(path, uuid4())
+    parsed = parse_document(doc)
+    assert [q.source_number for q in parsed.questions] == ['273', '274']
+    q273, q274 = parsed.questions
+    assert '1965-1968' in ''.join(r.text for r in q273.stem)
+    assert [len(q.choices) for q in parsed.questions] == [4, 4]
+    q274_d = ''.join(r.text for r in q274.choices[3].content)
+    assert 'Việt Nam là gì' not in q274_d
+    assert 'Núi Thành' in q274_d
+
+
+def test_pdf_detects_italic_and_preserves_run_boundaries(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+
+    pdf = importlib.import_module('app.imports.readers.pdf')
+    path = tmp_path / 'italic.pdf'
+    c = Canvas(str(path))
+    c.setFillColorRGB(0, 0, 0)
+    c.setFont('Helvetica', 12)
+    c.drawString(40, 750, 'Normal ')
+    x1 = 40 + c.stringWidth('Normal ', 'Helvetica', 12)
+    c.setFont('Helvetica-Oblique', 12)
+    c.drawString(x1, 750, 'Oblique ')
+    x2 = x1 + c.stringWidth('Oblique ', 'Helvetica-Oblique', 12)
+    c.setFont('Helvetica-BoldOblique', 12)
+    c.drawString(x2, 750, 'BoldOblique')
+    c.setFont('Times-Italic', 12)
+    c.drawString(40, 725, 'TimesItalic')
+    c.save()
+
+    doc = pdf.read_pdf(path, uuid4())
+    runs = [r for b in doc.blocks for r in b.runs]
+    normal = next(r for r in runs if 'Normal' in r.text)
+    oblique = next(r for r in runs if 'Oblique' in r.text and 'Bold' not in r.text)
+    bold_oblique = next(r for r in runs if 'BoldOblique' in r.text)
+    times_italic = next(r for r in runs if 'TimesItalic' in r.text)
+
+    assert normal.italic is False and normal.bold is False
+    assert oblique.italic is True and oblique.bold is False
+    assert bold_oblique.italic is True and bold_oblique.bold is True
+    assert times_italic.italic is True and times_italic.bold is False
+    assert 'Oblique' not in normal.text
+
+    # Also verify slant keyword and adjacent run merging separation in _runs()
+    synthetic_chars = [
+        {'text': 'A', 'fontname': 'Custom-Regular', 'x0': 10.0, 'x1': 16.0, 'top': 10.0, 'bottom': 20.0, 'size': 12.0},
+        {'text': 'B', 'fontname': 'Custom-Slant', 'x0': 16.0, 'x1': 22.0, 'top': 10.0, 'bottom': 20.0, 'size': 12.0},
+        {'text': 'C', 'fontname': 'Custom-Slant', 'x0': 22.0, 'x1': 28.0, 'top': 10.0, 'bottom': 20.0, 'size': 12.0},
+    ]
+    merged = pdf._runs(synthetic_chars, [], [])
+    assert [(r.text, r.italic) for r in merged] == [('A', False), ('BC', True)]

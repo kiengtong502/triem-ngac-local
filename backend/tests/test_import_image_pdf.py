@@ -460,3 +460,39 @@ def test_pdf_side_by_side_bien_m_bien_n_captions_and_stem_cleanup(tmp_path, bord
     labels = [label for _key, label in removals.get(q.id, [])]
     cleaned_stem = strip_matched_captions_from_runs(q.stem, labels)
     assert ''.join(r.text for r in cleaned_stem) == 'Bảng dưới đây mô tả hai biển hình học. Biển nào có đường bao tròn?'
+
+
+def test_pdf_white_invisible_shapes_and_page_border_are_ignored(tmp_path):
+    from app.imports.images.pdf import extract_pdf_images
+
+    path = tmp_path / 'white-and-border.pdf'
+    c = canvas.Canvas(str(path), pagesize=(600, 800))
+    # Decorative full-page border made of thin black edge strips.
+    c.setFillColorRGB(0, 0, 0)
+    c.rect(50, 60, 500, 3, fill=1, stroke=0)
+    c.rect(50, 740, 500, 3, fill=1, stroke=0)
+    c.rect(50, 60, 3, 683, fill=1, stroke=0)
+    c.rect(547, 60, 3, 683, fill=1, stroke=0)
+    # White-filled and white-stroked footer boxes (invisible on white page).
+    c.setFillColorRGB(1, 1, 1)
+    c.rect(280, 20, 40, 28, fill=1, stroke=0)
+    c.setStrokeColorRGB(1, 1, 1)
+    c.rect(280, 20, 40, 28, fill=0, stroke=1)
+    c.setFillColorRGB(0, 0, 0)
+    c.drawString(200, 400, 'COVER TITLE')
+    c.showPage()
+    # Page 2: real visible vector figure must still be extracted.
+    c.setStrokeColorRGB(0, 0, 0)
+    c.drawString(40, 740, '1. Look at the diagram')
+    c.rect(80, 520, 140, 100, fill=0, stroke=1)
+    c.line(90, 530, 210, 610)
+    c.drawString(40, 480, 'A. First')
+    c.drawString(40, 460, 'B. Second')
+    c.save()
+
+    doc = read_pdf(path, uuid4())
+    result = extract_pdf_images(path, doc, ImageLimits())
+    vectors = [o for o in result.occurrences if o.locator.part == 'vector']
+    assert len(vectors) == 1
+    assert vectors[0].locator.page == 2
+    assert vectors[0].png is not None

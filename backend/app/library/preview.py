@@ -27,7 +27,7 @@ def build_clean_preview(question: QuestionDraft) -> CleanQuestion:
         known_answer_mark = format_evidence and choice.id == question.correct_choice_id
         if marked and decision is None and not known_answer_mark:
             needs_review = True
-        content = [run.model_copy(deep=True) if decision == 'keep_semantic' else TextRun(text=run.text)
+        content = [run.model_copy(deep=True) if decision == 'keep_semantic' else TextRun(text=run.text, italic=run.italic)
                    for run in choice.content]
         choices.append(CleanChoice(id=choice.id, content=content, images=[r.model_copy(deep=True) for r in choice.images]))
     issues = [CleanIssue(code='format_review', message='Choice formatting needs confirmation.')] if needs_review else []

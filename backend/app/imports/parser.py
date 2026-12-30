@@ -9,15 +9,27 @@ from app.imports.schemas import (
 )
 
 
-QUESTION = re.compile(r'^\s*(?:(?P<prefix>Câu|Bài)\s+)?(?P<number>\d+)\s*[.:)]\s*', re.I)
+QUESTION = re.compile(r'^\s*(?:(?P<prefix>Câu|Bài)\s*)?(?P<number>\d+)\s*[.:)]\s*', re.I)
 CHOICE = re.compile(r'(?<!\S)(?:\(([A-Z])\)|([A-Z])[.)])(?:[ \t]+|$)', re.I)
 EXPLANATION = re.compile(r'^\s*(?:Giải thích|Lời giải|Hướng dẫn)(?:\s+giải)?\s*[:.]?\s*', re.I)
-CHAPTER = re.compile(r'^\s*(?:Chương|Phần)\s+(?:nhập\s+môn|mở\s+đầu|\d+|[IVXLCDM]+)\b', re.I)
-ANSWER_HEADING = re.compile(r'^\s*(?:Bảng\s+)?đáp án(?:\s+đúng)?(?:\s+((?:Chương|Phần)\s+(?:\d+|[IVXLCDM]+)\b.*?))?\s*:?\s*$', re.I)
+_CHAPTER_INDEX = r'(?:nhập\s+môn|nhap\s+mon|mở\s+đầu|mo\s+dau|\d+|[IVXLCDM]+)'
+CHAPTER = re.compile(rf'^\s*(?:Chương|Phần)\s+{_CHAPTER_INDEX}\b', re.I)
+ANSWER_HEADING = re.compile(
+    rf'^\s*(?:Bảng\s+)?đáp án(?:\s+đúng)?(?:\s+((?:Chương|Phần)\s+{_CHAPTER_INDEX}\b.*?))?\s*:?\s*$',
+    re.I,
+)
+TOC_HEADING = re.compile(r'^\s*(?:MỤC\s+LỤC|TABLE\s+OF\s+CONTENTS)\s*:?\s*$', re.I)
+TOC_LINE = re.compile(r'(?:\.{3,}\s*\d+|(?:\.{6,}|…{3,})\s*\d*)\s*$')
+ANSWER_TABLE_HEADER = re.compile(
+    r'^\s*(?:Câu(?:\s+hỏi)?|Đáp\s+án(?:\s+đúng)?|STT)(?:\s+(?:Câu(?:\s+hỏi)?|Đáp\s+án(?:\s+đúng)?|STT))+\s*$',
+    re.I,
+)
 INLINE_ANSWER = re.compile(r'^\s*Đáp án(?:\s+đúng)?\s*(?::|：|là)\s*\(?([A-Z])\b\)?[.:：]?\s*', re.I)
 ANSWER_PAIR = re.compile(r'(?:Câu\s*)?(\d+)\s*[.:)\-]?\s*([A-Z])\b', re.I)
 MATH_SPAN = re.compile(r'\$\$[\s\S]+?\$\$|\$[^$\r\n]+?\$')
 CHOICE_START = re.compile(r'(?:\(([A-Z])\)|([A-Z])[.)])(?:[ \t]+|$)', re.I)
+CHOICE_TIGHT = re.compile(r'(?:\(([A-Z])\)|([A-Z])[.)])(?=\S)')
+BARE_CHOICE_A = re.compile(r'^[ \t]*(A)[ \t]+(?=\S)')
 
 
 class State(Enum):
@@ -85,13 +97,57 @@ def image_choice_markers(text, image_offsets=(), start=0):
     return [markers[key] for key in sorted(markers)]
 
 
-def _choice_markers(text, start=0, image_offsets=()):
-    return (m for m in image_choice_markers(text, image_offsets, start)
-            if not (_choice_label(m) == 'C' and re.match(r'Mác\b', text[m.end():])))
+def _is_abbreviated_marker(label: str, rest: str, *, tight: bool = False) -> bool:
+    if label == 'C' and re.match(r'Mác\b', rest, re.I):
+        return True
+    if tight:
+        if re.match(r'[A-Za-z]\.', rest):
+            return True
+        if not re.match(r'[\w"“‘(\[]', rest):
+            return True
+    return False
 
 
-def _choice_matches(text, *, inline=False, opened=False, image_offsets=()):
-    matches = _choice_markers(text, image_offsets=image_offsets)
+def _line_choice_match(text: str, *, allowed_tight_labels=None):
+    stripped = text.lstrip(' \t')
+    match = CHOICE.match(stripped)
+    if match:
+        if _is_abbreviated_marker(_choice_label(match), stripped[match.end():]):
+            return None
+        return match
+    tight = CHOICE_TIGHT.match(stripped)
+    if tight:
+        label = _choice_label(tight)
+        if ((allowed_tight_labels is None or label in allowed_tight_labels)
+                and not _is_abbreviated_marker(label, stripped[tight.end():], tight=True)):
+            return tight
+    return None
+
+
+def _choice_markers(text, start=0, image_offsets=(), *, allow_tight_start=False, allowed_tight_labels=None):
+    markers = {m.start(): m for m in image_choice_markers(text, image_offsets, start)}
+    if allow_tight_start:
+        lead = len(text) - len(text.lstrip(' \t'))
+        if lead >= start and lead not in markers:
+            tight = CHOICE_TIGHT.match(text, lead)
+            if tight:
+                label = _choice_label(tight)
+                if ((allowed_tight_labels is None or label in allowed_tight_labels)
+                        and not _is_abbreviated_marker(label, text[tight.end():], tight=True)):
+                    markers[lead] = tight
+    return (
+        markers[key] for key in sorted(markers)
+        if not _is_abbreviated_marker(_choice_label(markers[key]), text[markers[key].end():])
+    )
+
+
+def _choice_matches(text, *, inline=False, opened=False, image_offsets=(), allowed_tight_labels=None):
+    matches = _choice_markers(
+        text,
+        image_offsets=image_offsets,
+        allow_tight_start=True,
+        allowed_tight_labels=allowed_tight_labels,
+    )
     first = next(matches, None)
     if not first:
         return []
@@ -108,13 +164,94 @@ def _choice_matches(text, *, inline=False, opened=False, image_offsets=()):
     return selected
 
 
+def _bare_choice_a_match(blocks, index, image_offsets_by_index=(), *, max_lookahead=4):
+    text = _text(blocks[index])
+    match = BARE_CHOICE_A.match(text)
+    if not match:
+        return None
+    checked = 0
+    for next_index in range(index + 1, len(blocks)):
+        next_block = blocks[next_index]
+        next_text = _text(next_block)
+        if not next_text.strip() and not next_block.cells:
+            continue
+        if (CHAPTER.match(next_text) or ANSWER_HEADING.match(next_text)
+                or EXPLANATION.match(next_text) or INLINE_ANSWER.match(next_text)):
+            return None
+        next_number = QUESTION.match(next_text)
+        if next_number and next_number['prefix']:
+            return None
+        next_offsets = image_offsets_by_index[next_index] if image_offsets_by_index else ()
+        next_choices = _choice_matches(
+            next_text,
+            opened=True,
+            image_offsets=next_offsets,
+            allowed_tight_labels={'A', 'B'},
+        )
+        if next_choices:
+            if _choice_label(next_choices[0]) == 'B':
+                return match
+            return None
+        checked += 1
+        if checked >= max_lookahead:
+            break
+    return None
+
+
+def _bare_next_choice_match(blocks, index, existing_labels: set[str], image_offsets_by_index=(), *, max_lookahead=4):
+    if not existing_labels:
+        return None
+    expected = chr(ord('A') + len(existing_labels))
+    if expected in existing_labels or expected > 'F':
+        return None
+    if existing_labels != {chr(ord('A') + i) for i in range(len(existing_labels))}:
+        return None
+    text = _text(blocks[index])
+    match = re.match(rf'^[ \t]*({expected})[ \t]+(?=\S)', text)
+    if not match:
+        return None
+    rest = text[match.end():]
+    if re.match(r'(?:và|hoặc|hay|là|đều|cũng|chỉ|trong|của|với|theo|để)\b', rest, re.I):
+        return None
+    if not (rest[0].isupper() or rest[0].isdigit() or rest[0] in '"“‘(['):
+        return None
+    if expected in ('B', 'C'):
+        next_expected = chr(ord(expected) + 1)
+        checked = 0
+        for next_index in range(index + 1, len(blocks)):
+            next_block = blocks[next_index]
+            next_text = _text(next_block)
+            if not next_text.strip() and not next_block.cells:
+                continue
+            if (CHAPTER.match(next_text) or ANSWER_HEADING.match(next_text)
+                    or EXPLANATION.match(next_text) or INLINE_ANSWER.match(next_text)):
+                return None
+            next_number = QUESTION.match(next_text)
+            if next_number and next_number['prefix']:
+                return None
+            next_offsets = image_offsets_by_index[next_index] if image_offsets_by_index else ()
+            next_choices = _choice_matches(
+                next_text,
+                opened=True,
+                image_offsets=next_offsets,
+                allowed_tight_labels={expected, next_expected},
+            )
+            if next_choices:
+                return match if _choice_label(next_choices[0]) == next_expected else None
+            checked += 1
+            if checked >= max_lookahead:
+                break
+        return None
+    return match
+
+
 def _numbered_choices(text, following, image_offsets=()):
-    matches = _choice_matches(text, inline=True, image_offsets=image_offsets)
+    matches = _choice_matches(text, inline=True, image_offsets=image_offsets, allowed_tight_labels={'A'})
     if len(matches) != 1:
         return matches
     first = matches[0]
     lead = text[:first.start()].rstrip()
-    second = CHOICE.match(following.lstrip())
+    second = _line_choice_match(following, allowed_tight_labels={'B'})
     if ((not lead or lead.endswith((':', '?'))) and second and _choice_label(second) == 'B'
             and _choice_style(first) == _choice_style(second)):
         return matches
@@ -141,7 +278,7 @@ def _with_column_choice(text, choices, previous, following):
         return [first, column]
     if _choice_label(first) == 'A':
         neighbor = following.lstrip()
-        other = CHOICE.match(neighbor)
+        other = _line_choice_match(neighbor, allowed_tight_labels={'B'})
         partner = 'B'
     else:
         number = QUESTION.match(previous)
@@ -150,7 +287,7 @@ def _with_column_choice(text, choices, previous, following):
             inline = _numbered_choices(neighbor, text)
             other = inline[0] if len(inline) == 1 else None
         else:
-            other = CHOICE.match(neighbor)
+            other = _line_choice_match(neighbor, allowed_tight_labels={'A'})
         partner = 'A'
     if (other and _choice_label(other) == partner and _choice_style(other) == _choice_style(first)
             and _column_choice(neighbor, other)):
@@ -185,8 +322,16 @@ def _has_choice_group(blocks, index, number, inline, image_offsets_by_index=()):
                 return False
             list_number += 1
             continue
-        matches = _choice_matches(text, opened=first_choice,
-                                  image_offsets=image_offsets_by_index[next_index] if image_offsets_by_index else ())
+        matches = _choice_matches(
+            text,
+            opened=first_choice,
+            image_offsets=image_offsets_by_index[next_index] if image_offsets_by_index else (),
+            allowed_tight_labels={'B', 'C'} if first_choice else {'A'},
+        )
+        if not matches and not first_choice:
+            bare_a = _bare_choice_a_match(blocks, next_index, image_offsets_by_index)
+            if bare_a:
+                matches = [bare_a]
         if matches:
             if first_choice:
                 return _choice_label(matches[0]) == 'B'
@@ -219,10 +364,68 @@ def _split_math_choice_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _looks_like_toc_continuation(blocks, index, image_offsets_by_index=(), *, max_lookahead=6):
+    """Return True if upcoming non-empty lines look like a TOC entry rather than real content."""
+    checked = 0
+    for next_index in range(index + 1, len(blocks)):
+        text = _text(blocks[next_index])
+        if not text.strip():
+            continue
+        if TOC_LINE.search(text):
+            return True
+        number = QUESTION.match(text)
+        if number:
+            following = _text(blocks[next_index + 1]) if next_index + 1 < len(blocks) else ''
+            offsets = image_offsets_by_index[next_index] if image_offsets_by_index else ()
+            inline = _numbered_choices(text[number.end():], following,
+                                       [p - number.end() for p in offsets if p >= number.end()])
+            if number['prefix'] or _has_choice_group(blocks, next_index, number, inline, image_offsets_by_index):
+                return False
+        checked += 1
+        if checked >= max_lookahead:
+            break
+    return False
+
+
+def _chapter_continues_answer_table(blocks, index, image_offsets_by_index=()):
+    """Return True if a CHAPTER line inside ANSWER_TABLE introduces more answer rows, not a new question chapter."""
+    for next_index in range(index + 1, len(blocks)):
+        block = blocks[next_index]
+        text = _text(block)
+        if not text.strip() and not block.cells:
+            continue
+        if block.kind == 'table_row' and block.cells:
+            cells = [c.strip() for c in block.cells]
+            if cells[0].casefold() in ('câu', 'câu hỏi', 'stt', 'đáp án', 'đáp án đúng'):
+                return True
+            if len(cells) >= 2 and cells[0].isdigit() and re.fullmatch('[A-Z]', cells[1], re.I):
+                return True
+            return False
+        if ANSWER_TABLE_HEADER.match(text):
+            return True
+        number = QUESTION.match(text)
+        if number:
+            following = _text(blocks[next_index + 1]) if next_index + 1 < len(blocks) else ''
+            offsets = image_offsets_by_index[next_index] if image_offsets_by_index else ()
+            inline = _numbered_choices(text[number.end():], following,
+                                       [p - number.end() for p in offsets if p >= number.end()])
+            if _has_choice_group(blocks, next_index, number, inline, image_offsets_by_index):
+                return False
+        pairs = list(ANSWER_PAIR.finditer(text))
+        remainder = ANSWER_PAIR.sub('', text).strip(' ,;|\t')
+        if pairs and not remainder:
+            return True
+        if len(pairs) == 1 and not text[:pairs[0].start()].strip():
+            return True
+        return False
+    return True
+
+
 def parse_document(document: ExtractedDocument) -> ParsedDocument:
     result = ParsedDocument(title=document.suggested_title, chapters=[], questions=[], answer_entries=[],
                             unclassified=[], issues=list(document.warnings))
     state = State.UNCLASSIFIED
+    in_toc = False
     chapter = None
     question = None
     table_numbers = []
@@ -276,7 +479,7 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
         covered = {chapter_key(e.chapter_hint) for e in result.answer_entries if e.chapter_hint}
         previous_covered = all(chapter_key(c.title) in covered for c in result.chapters if c.id != chapter.id)
         # An unnamed final table can cover earlier chapters that have no separate key.
-        if previous_covered or any(CHAPTER.match(_text(b)) for b in blocks[index + 1:]):
+        if previous_covered or any(CHAPTER.match(_text(b)) and not TOC_LINE.search(_text(b)) for b in blocks[index + 1:]):
             return chapter.title
         return None
 
@@ -289,25 +492,39 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
                 if state == State.CHOICES and question.choices:
                     question.choices[-1].source_refs.append(block.source)
             continue
+        if TOC_HEADING.match(text) and not result.questions:
+            in_toc = True
+            continue
+        if TOC_LINE.search(text) and state in (State.UNCLASSIFIED, State.CHAPTER):
+            continue
         number = QUESTION.match(text)
         image_offsets = image_offsets_by_index[index]
-        choices = [] if number else _choice_matches(text, opened=state == State.CHOICES, image_offsets=image_offsets)
+        if state == State.CHOICES and question is not None:
+            existing_labels = {choice_labels[c.id] for c in question.choices}
+            allowed_tight = {chr(ord('A') + i) for i in range(len(existing_labels) + 2)} - existing_labels
+        else:
+            allowed_tight = {'A'}
+        choices = [] if number else _choice_matches(
+            text,
+            opened=state == State.CHOICES,
+            image_offsets=image_offsets,
+            allowed_tight_labels=allowed_tight,
+        )
+        if not number and not choices and state == State.STEM:
+            bare_a = _bare_choice_a_match(blocks, index, image_offsets_by_index)
+            if bare_a:
+                choices = [bare_a]
+        elif not number and not choices and state == State.CHOICES and question is not None:
+            bare_next = _bare_next_choice_match(
+                blocks,
+                index,
+                {choice_labels[c.id] for c in question.choices},
+                image_offsets_by_index,
+            )
+            if bare_next:
+                choices = [bare_next]
         is_chapter = CHAPTER.match(text)
         heading = ANSWER_HEADING.match(text)
-        if heading:
-            state = State.ANSWER_TABLE
-            answer_chapter_hint = heading.group(1) or inherited_answer_chapter(index)
-            table_numbers = []
-            continue
-        if is_chapter:
-            if state == State.ANSWER_TABLE:
-                answer_chapter_hint = text.strip()
-                continue
-            chapter = ChapterDraft(id=uuid5(document.document_id, f'chapter:{block.id}'), title=text.strip(), order=len(result.chapters))
-            result.chapters.append(chapter)
-            question = None
-            state = State.CHAPTER
-            continue
         following = _text(blocks[index + 1]) if index + 1 < len(blocks) else ''
         choice_offset = number.end() if number else 0
         inline_choices = _numbered_choices(text[choice_offset:], following,
@@ -316,6 +533,35 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
             (number['prefix'] and state not in (State.EXPLANATION, State.ANSWER_TABLE))
             or _has_choice_group(blocks, index, number, inline_choices, image_offsets_by_index)
         )
+        if in_toc:
+            if TOC_LINE.search(text):
+                continue
+            if starts_question:
+                in_toc = False
+            elif is_chapter and not _looks_like_toc_continuation(blocks, index, image_offsets_by_index):
+                in_toc = False
+            elif heading and not _looks_like_toc_continuation(blocks, index, image_offsets_by_index):
+                in_toc = False
+            else:
+                continue
+        if not result.questions and (is_chapter or heading) and _looks_like_toc_continuation(blocks, index, image_offsets_by_index, max_lookahead=2):
+            continue
+        if heading:
+            state = State.ANSWER_TABLE
+            answer_chapter_hint = (heading.group(1).strip() if heading.group(1) else None) or inherited_answer_chapter(index)
+            table_numbers = []
+            continue
+        if is_chapter:
+            if state == State.ANSWER_TABLE and _chapter_continues_answer_table(blocks, index, image_offsets_by_index):
+                answer_chapter_hint = text.strip()
+                continue
+            chapter = ChapterDraft(id=uuid5(document.document_id, f'chapter:{block.id}'), title=text.strip(), order=len(result.chapters))
+            result.chapters.append(chapter)
+            question = None
+            state = State.CHAPTER
+            continue
+        if state == State.ANSWER_TABLE and ANSWER_TABLE_HEADER.match(text):
+            continue
         if state == State.CHOICES and block.kind == 'heading' and not choices and not starts_question:
             unclassified(block)
             question = None
@@ -323,7 +569,7 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
             continue
         styled_heading = block.kind == 'heading' or (state == State.CHAPTER and all(r.bold for r in block.runs if r.text.strip()))
         subsection = re.match(r'^\s*(?:[IVXLCDM]+\s*[-–.:)]|\*)', text, re.I)
-        if styled_heading and not number and not choices:
+        if styled_heading and not number and not choices and not (state == State.ANSWER_TABLE and ANSWER_PAIR.search(text)):
             if state == State.CHAPTER and not subsection:
                 chapter.title += ' ' + text.strip()
             else:
@@ -409,10 +655,20 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
             choices = _with_column_choice(text[choice_offset:], choices, previous, following)
             for i, match in enumerate(choices):
                 end = choice_offset + choices[i + 1].start() if i + 1 < len(choices) else len(text)
+                label = _choice_label(match)
+                content = slice_runs(block.runs, choice_offset + match.end(), end)
+                if (question.choices
+                        and choice_labels.get(question.choices[-1].id) == label
+                        and not ''.join(r.text for r in question.choices[-1].content).strip()
+                        and not question.choices[-1].images
+                        and ''.join(r.text for r in content).strip()):
+                    question.choices[-1].content = content
+                    if block.source not in question.choices[-1].source_refs:
+                        question.choices[-1].source_refs.append(block.source)
+                    continue
                 choice_id = uuid5(question.id, f'choice:{len(question.choices)}')
-                choice_labels[choice_id] = _choice_label(match)
-                question.choices.append(ChoiceDraft(id=choice_id,
-                    content=slice_runs(block.runs, choice_offset + match.end(), end), source_refs=[block.source]))
+                choice_labels[choice_id] = label
+                question.choices.append(ChoiceDraft(id=choice_id, content=content, source_refs=[block.source]))
             state = State.CHOICES
         elif state == State.CHOICES and not re.match(r'^\s*Đáp án', text, re.I):
             _append(question.choices[-1].content, block.runs)

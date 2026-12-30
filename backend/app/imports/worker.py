@@ -9,7 +9,7 @@ import threading
 import time
 from uuid import UUID
 
-from sqlalchemy import select, text, update
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -146,7 +146,9 @@ def auto_apply_document_answers(session: Session, job: ImportJob, document: Sour
         if number:
             by_number.setdefault(number, []).append(question)
     entries = session.scalars(select(AnswerEntry).where(
-        AnswerEntry.bank_id == job.bank_id, AnswerEntry.import_job_id == job.id).order_by(AnswerEntry.id)).all()
+        AnswerEntry.bank_id == job.bank_id,
+        or_(AnswerEntry.document_id == job.document_id, AnswerEntry.import_job_id == job.id),
+    ).order_by(AnswerEntry.id)).all()
     proposals: dict[tuple[UUID, str], object] = {}
     conflicted_keys: set[tuple[UUID, str]] = set()
     references: dict[UUID, list] = {}
@@ -378,6 +380,16 @@ def run_job(job_id: UUID) -> ImportStatus:
                     answers.add(str(entry.id))
                     job.checkpoint = {**job.checkpoint, 'answers': sorted(answers)}
                     session.commit()
+                session.execute(
+                    update(AnswerEntry)
+                    .where(
+                        AnswerEntry.bank_id == job.bank_id,
+                        AnswerEntry.document_id == document.id,
+                        AnswerEntry.import_job_id != job.id,
+                    )
+                    .values(import_job_id=job.id)
+                )
+                session.commit()
                 auto_apply_document_answers(session, job, document, parsed)
                 discover_images(session, job, document, path, extracted, parsed, pdf_images)
                 errors = [w for w in extracted.warnings if w.code in ('pdf_corrupted', 'pdf_encrypted', 'pdf_no_text_layer')]

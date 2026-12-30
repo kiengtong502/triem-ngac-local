@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from test_library import setup_bank, draft, add_question
 
 FORBIDDEN = {'correct_choice_id', 'explanation', 'source_refs', 'answer_evidence', 'question_id'}
-STYLE = {'bold': True, 'underline': True, 'color': '#ff0000', 'highlight': 'yellow'}
+STYLE = {'bold': True, 'italic': False, 'underline': True, 'color': '#ff0000', 'highlight': 'yellow'}
 
 
 def assert_clean(value):
@@ -136,3 +136,41 @@ def test_punctuation_does_not_need_format_review(text, style):
     assert ''.join(r.text for r in clean.choices[0].content) == 'Alpha' + text
     question.choices[0].content[0] = TextRun(text='Alpha', **style)
     assert [i.code for i in build_clean_preview(question).issues] == ['format_review']
+
+
+def test_italic_does_not_trigger_format_review_and_is_preserved_when_stripping(client):
+    from app.imports.schemas import TextRun
+
+    # Backward compatibility: legacy JSON without italic defaults to False
+    assert TextRun.model_validate({'text': 'legacy'}).italic is False
+
+    # Case 1: italic-only choice does NOT trigger format_review and keeps italic=True
+    bank, q = make_question(client)
+    q['choices'][0]['content'] = [
+        {'text': 'A. Tác phẩm '},
+        {'text': 'Lời kêu gọi toàn quốc kháng chiến', 'italic': True},
+    ]
+    saved = add_question(client, bank, q)
+    result = preview(client, saved)
+    assert result['issues'] == []
+    assert result['choices'][0]['content'][0]['italic'] is False
+    assert result['choices'][0]['content'][1]['italic'] is True
+
+    # Case 2: marked choice (bold+underline+italic) strips answer marks but preserves italic
+    bank2, q2 = make_question(client)
+    ref = {'document_id': str(uuid4()), 'block_ids': ['b1']}
+    q2.update(
+        correct_choice_id=q2['choices'][0]['id'],
+        answer_evidence=[{'code': 'bold_underline_answer', 'message': 'A', 'source_refs': [ref]}],
+    )
+    q2['choices'][0]['content'] = [
+        {'text': 'A. ', 'bold': True, 'underline': True},
+        {'text': 'Bình Ngô đại cáo', 'bold': True, 'underline': True, 'italic': True, 'color': '#ff0000', 'highlight': '#ffff00'},
+    ]
+    saved2 = add_question(client, bank2, q2)
+    result2 = preview(client, saved2)
+    assert result2['issues'] == []
+    r0, r1 = result2['choices'][0]['content']
+    assert r0['bold'] is False and r0['underline'] is False and r0['italic'] is False
+    assert r1['bold'] is False and r1['underline'] is False and r1['color'] is None and r1['highlight'] is None
+    assert r1['italic'] is True

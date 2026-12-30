@@ -54,15 +54,19 @@ def read_plaintext(path: Path, document_id: UUID, format: Literal['md', 'txt'],
                 stack.append('paragraph')
             elif token.type == 'inline' and stack:
                 runs: list[TextRun] = []
-                styles = {'bold': False, 'underline': False}
+                styles = {'bold': False, 'italic': False, 'underline': False}
                 marker = next((entry[1] for entry in reversed(stack) if isinstance(entry, tuple)), None)
                 if marker:
                     runs.append(TextRun(text=marker))
                 for child in token.children or []:
-                    if child.type in ('strong_open', 'em_open'):
-                        if child.type == 'strong_open': styles['bold'] = True
-                    elif child.type in ('strong_close', 'em_close'):
-                        if child.type == 'strong_close': styles['bold'] = False
+                    if child.type == 'strong_open':
+                        styles['bold'] = True
+                    elif child.type == 'em_open':
+                        styles['italic'] = True
+                    elif child.type == 'strong_close':
+                        styles['bold'] = False
+                    elif child.type == 'em_close':
+                        styles['italic'] = False
                     elif child.type in ('html_inline', 'text', 'code_inline', 'softbreak', 'hardbreak'):
                         value = child.content if child.type not in ('softbreak', 'hardbreak') else '\n'
                         if value:

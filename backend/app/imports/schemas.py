@@ -87,6 +87,7 @@ class SourceRef(BaseModel):
 class TextRun(BaseModel):
     text: str
     bold: bool = False
+    italic: bool = False
     underline: bool = False
     color: str | None = None
     highlight: str | None = None
@@ -183,6 +184,7 @@ class ImportStatus(BaseModel):
     total_units: int | None
     imported_count: int
     answer_entry_count: int = 0
+    inline_answer_count: int = 0
     issue_count: int
     error_code: str | None
 

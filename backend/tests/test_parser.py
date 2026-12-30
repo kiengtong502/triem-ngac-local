@@ -360,3 +360,218 @@ def test_bold_content_inside_choice_is_preserved():
     doc.blocks[3].runs[0].bold = True
     result = importlib.import_module('app.imports.parser').parse_document(doc)
     assert 'nội dung đậm' in ''.join(r.text for r in result.questions[0].choices[0].content)
+
+
+@pytest.mark.parametrize('answer_heading,expected_hint', [
+    ('ĐÁP ÁN CHƯƠNG NHẬP MÔN', 'CHƯƠNG NHẬP MÔN'),
+    ('Đáp án Chương mở đầu', 'Chương mở đầu'),
+    ('Bảng đáp án Chương nhap mon', 'Chương nhap mon'),
+    ('Đáp án Phần mo dau:', 'Phần mo dau'),
+])
+def test_answer_heading_supports_intro_chapters_without_bleeding_into_last_question(answer_heading, expected_hint):
+    result = parse_lines([
+        'CHƯƠNG NHẬP MÔN: ĐỐI TƯỢNG NGHIÊN CỨU',
+        'Câu 50: Mục tiêu của môn học là gì?',
+        'A. Một',
+        'B. Hai',
+        'C. Ba',
+        'D. Bốn',
+        answer_heading,
+        'Câu Câu',
+        '1 B 50 B',
+    ])
+    assert len(result.questions) == 1
+    q50 = result.questions[0]
+    assert text_of(q50.stem) == 'Mục tiêu của môn học là gì?'
+    assert [text_of(c.content) for c in q50.choices] == ['Một', 'Hai', 'Ba', 'Bốn']
+    assert [(e.chapter_hint, e.source_number, e.choice_label) for e in result.answer_entries] == [
+        (expected_hint, '1', 'B'),
+        (expected_hint, '50', 'B'),
+    ]
+    assert result.unclassified == []
+
+
+def test_toc_is_skipped_and_chapter_after_answer_table_splits_cleanly():
+    doc = document_from_lines([
+        'MỤC LỤC',
+        '* MỘT SỐ CÂU HỎI GIỚI THIỆU ....................................................... 3',
+        'ĐÁP ÁN CHƯƠNG NHẬP MÔN ........................................................... 12',
+        'Chương 1: ĐẢNG CỘNG SẢN VIỆT NAM RA ĐỜI VÀ LÃNH ĐẠO',
+        'GIÀNH CHÍNH QUYỀN (1930 - 1945) .................................................. 13',
+        'ĐÁP ÁN CHƯƠNG I .................................................................. 50',
+        'Chương 2: ĐẢNG LÃNH ĐẠO HAI CUỘC KHÁNG CHIẾN',
+        '(387 câu) ........................................................................ 52',
+        'ĐÁP ÁN CHƯƠNG II .................................................................',
+        'CHƯƠNG NHẬP MÔN: ĐỐI TƯỢNG',
+        'Câu 1: Câu mở đầu?',
+        'A. Một',
+        'B. Hai',
+        'ĐÁP ÁN CHƯƠNG NHẬP MÔN',
+        'Câu Câu',
+        '1 B',
+        'Chương 1: ĐẢNG CỘNG SẢN VIỆT NAM',
+        'I - GIAI ĐOẠN 1930 - 1945',
+        'Câu 1: Câu chương 1?',
+        'A. Ba',
+        'B. Bốn',
+        'ĐÁP ÁN CHƯƠNG 1',
+        'Câu Câu Câu',
+        '1 A',
+        'Chương 2: ĐẢNG LÃNH ĐẠO KHÁNG CHIẾN',
+        'I - KHÁNG CHIẾN CHỐNG PHÁP',
+        '1. Giai đoạn 1945 - 1946',
+        'Câu 1: Câu chương 2?',
+        'A. Năm',
+        'B. Sáu',
+        'ĐÁP ÁN CHƯƠNG 2',
+        'Câu Câu',
+        '1 B',
+    ])
+    for idx in (17, 25, 26):
+        doc.blocks[idx].kind = 'heading'
+        doc.blocks[idx].runs[0].bold = True
+    result = importlib.import_module('app.imports.parser').parse_document(doc)
+    assert [c.title for c in result.chapters] == [
+        'CHƯƠNG NHẬP MÔN: ĐỐI TƯỢNG',
+        'Chương 1: ĐẢNG CỘNG SẢN VIỆT NAM',
+        'Chương 2: ĐẢNG LÃNH ĐẠO KHÁNG CHIẾN',
+    ]
+    assert len(result.questions) == 3
+    assert [q.chapter_id for q in result.questions] == [c.id for c in result.chapters]
+    assert [(e.chapter_hint, e.source_number, e.choice_label) for e in result.answer_entries] == [
+        ('CHƯƠNG NHẬP MÔN', '1', 'B'),
+        ('CHƯƠNG 1', '1', 'A'),
+        ('CHƯƠNG 2', '1', 'B'),
+    ]
+
+
+def test_tight_choice_prefix_without_space_avoids_abbreviations():
+    result = parse_lines([
+        'Câu 368: Phương hướng cơ bản là gì?',
+        'C.Mác và P.S. từng bàn về vấn đề này.',
+        'A.Tiếp tục hoàn thiện thể chế kinh tế thị trường',
+        'B.Đẩy mạnh công nghiệp hóa, hiện đại hóa',
+        'C.Mác khẳng định vai trò quyết định của quần chúng',
+        'P.S. Ghi chú bổ sung cho phương án B',
+        'C.Phát triển văn hóa, con người Việt Nam',
+        'D)Tăng cường quốc phòng và an ninh nhân dân',
+    ])
+    assert len(result.questions) == 1
+    q = result.questions[0]
+    assert 'C.Mác và P.S.' in text_of(q.stem)
+    assert [text_of(c.content) for c in q.choices] == [
+        'Tiếp tục hoàn thiện thể chế kinh tế thị trường',
+        'Đẩy mạnh công nghiệp hóa, hiện đại hóa\nC.Mác khẳng định vai trò quyết định của quần chúng\nP.S. Ghi chú bổ sung cho phương án B',
+        'Phát triển văn hóa, con người Việt Nam',
+        'Tăng cường quốc phòng và an ninh nhân dân',
+    ]
+
+
+def test_bare_choice_a_missing_dot_with_following_b_preserves_inline_answer_formatting():
+    from app.imports.answers import resolve_inline_answers
+
+    doc = document_from_lines([
+        'Câu 155: Thời gian diễn ra sự kiện là khi nào?',
+        'A Cuối năm 1930, đầu năm 1931',
+        'tại các tỉnh miền Trung',
+        'B. Đầu năm 1932',
+        'C. Giữa năm 1935',
+        'D. Cuối năm 1939',
+        'Câu 156: Hãy đọc câu sau:',
+        'A student studies Vietnamese history.',
+        'A. Đúng',
+        'B. Sai',
+    ])
+    # Mark bare choice A as bold + underline (inline answer style in CĐA).
+    doc.blocks[1].runs[0].bold = True
+    doc.blocks[1].runs[0].underline = True
+    doc.blocks[2].runs[0].bold = True
+    doc.blocks[2].runs[0].underline = True
+
+    parsed = resolve_inline_answers(importlib.import_module('app.imports.parser').parse_document(doc))
+    assert [q.source_number for q in parsed.questions] == ['155', '156']
+
+    q155 = parsed.questions[0]
+    assert [text_of(c.content) for c in q155.choices] == [
+        'Cuối năm 1930, đầu năm 1931\ntại các tỉnh miền Trung',
+        'Đầu năm 1932',
+        'Giữa năm 1935',
+        'Cuối năm 1939',
+    ]
+    assert q155.correct_choice_id == q155.choices[0].id
+
+    q156 = parsed.questions[1]
+    assert 'A student studies Vietnamese history.' in text_of(q156.stem)
+    assert [text_of(c.content) for c in q156.choices] == ['Đúng', 'Sai']
+
+
+def test_bare_choice_d_missing_dot_and_empty_duplicate_choice_marker():
+    result = parse_lines([
+        'Câu 175: Thời gian nào diễn ra sự kiện?',
+        'A. Ngày 19/2/1951',
+        'B. Ngày 21/7/1952',
+        'C. Ngày 22/7/1954',
+        'D Ngày 13/5/1957',
+        'Câu 183: Mục đích của đường lối đổi mới?',
+        'A. Phương án A',
+        'B.',
+        'B. Phương án B thực sự',
+        'C. Phương án C',
+        'D. Phương án D',
+    ])
+    assert [q.source_number for q in result.questions] == ['175', '183']
+    assert [text_of(c.content) for c in result.questions[0].choices] == [
+        'Ngày 19/2/1951',
+        'Ngày 21/7/1952',
+        'Ngày 22/7/1954',
+        'Ngày 13/5/1957',
+    ]
+    assert [text_of(c.content) for c in result.questions[1].choices] == [
+        'Phương án A',
+        'Phương án B thực sự',
+        'Phương án C',
+        'Phương án D',
+    ]
+
+
+def test_question_prefix_without_space_splits_cleanly():
+    from app.imports.readers.pdf import _PROTECTED_EDGE_RE, _PROTECTED_LINE_PREFIX_RE
+
+    result = parse_lines([
+        'Câu 144: Nội dung câu 144?',
+        'A. Phương án A144',
+        'B. Phương án B144',
+        'C. Phương án C144',
+        'D. Phương án D144',
+        'Câu145: Nội dung câu 145?',
+        'A. Phương án A145',
+        'B. Phương án B145',
+        'C. Phương án C145',
+        'D. Phương án D145',
+        'Câu166: Nội dung câu 166?',
+        'A. Phương án A166',
+        'B. Phương án B166',
+        'C. Phương án C166',
+        'D. Phương án D166',
+        'Bài1. Nội dung bài 1?',
+        'A. Một',
+        'B. Hai',
+    ])
+    assert [q.source_number for q in result.questions] == ['144', '145', '166', '1']
+    assert [text_of(q.stem) for q in result.questions] == [
+        'Nội dung câu 144?',
+        'Nội dung câu 145?',
+        'Nội dung câu 166?',
+        'Nội dung bài 1?',
+    ]
+    assert [len(q.choices) for q in result.questions] == [4, 4, 4, 2]
+    assert text_of(result.questions[0].choices[-1].content) == 'Phương án D144'
+    assert text_of(result.questions[1].choices[-1].content) == 'Phương án D145'
+    assert text_of(result.questions[2].choices[-1].content) == 'Phương án D166'
+    for sample in ('Câu145: Nội dung', 'Câu166: Nội dung', 'Bài1. Nội dung'):
+        assert _PROTECTED_EDGE_RE.match(sample)
+        assert _PROTECTED_LINE_PREFIX_RE.match(sample)
+    assert not _PROTECTED_EDGE_RE.match('Chương3: Nội dung')
+    assert not _PROTECTED_LINE_PREFIX_RE.match('Chương3: Nội dung')
+    assert _PROTECTED_EDGE_RE.match('Chương 3: Nội dung')
+    assert _PROTECTED_LINE_PREFIX_RE.match('Chương 3: Nội dung')

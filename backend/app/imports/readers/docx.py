@@ -58,7 +58,7 @@ def _props(run, paragraph, doc, theme):
     defaults = doc.styles.element.xpath('./w:docDefaults/w:rPrDefault/w:rPr')
     chain.extend(defaults)
     found = {}
-    for prop in ('b', 'u', 'color', 'highlight', 'shd'):
+    for prop in ('b', 'i', 'u', 'color', 'highlight', 'shd'):
         for node in chain:
             if node is None: continue
             el = node.find(qn('w:' + prop))
@@ -80,6 +80,7 @@ def _props(run, paragraph, doc, theme):
         value = shading.get(qn('w:fill'))
         if value and value.lower() not in ('ffffff', 'auto'): highlight = '#' + value[-6:].upper()
     return dict(bold=found.get('b') is not None and found['b'].get(qn('w:val'), '1') not in ('0', 'false', 'off'),
+                italic=found.get('i') is not None and found['i'].get(qn('w:val'), '1') not in ('0', 'false', 'off'),
                 underline=found.get('u') is not None and found['u'].get(qn('w:val'), 'single') not in ('none', '0'),
                 color=color, highlight=highlight)
 

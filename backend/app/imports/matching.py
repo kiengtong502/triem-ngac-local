@@ -27,7 +27,7 @@ def chapter_matches(hint: str, title: str) -> bool:
     hint, title = normalized(hint), normalized(title)
     if hint == title:
         return True
-    pattern = r'^(chuong|chapter|phan|part)\s+(\d+|[ivxlcdm]+)\b'
+    pattern = r'^(chuong|chapter|phan|part)\s+(nhap mon|mo dau|\d+|[ivxlcdm]+)\b'
     h, t = re.match(pattern, hint), re.match(pattern, title)
     groups = {'chuong': 'chapter', 'chapter': 'chapter', 'phan': 'part', 'part': 'part'}
     return bool(h and t and groups[h[1]] == groups[t[1]] and h[2] == t[2])

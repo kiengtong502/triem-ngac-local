@@ -61,7 +61,7 @@ def test_merge_then_undo_preserves_edits(client, session, action):
     assert response.status_code == 200, response.text
     q = question(client, qs[0])
     assert q['stem'][0]['text'] == 'Edited before merge'
-    assert q['explanation'] == ([{'text': 'New edit', 'bold': False, 'underline': False, 'color': None, 'highlight': None}] if action == 'keep_current' else [])
+    assert q['explanation'] == ([{'text': 'New edit', 'bold': False, 'italic': False, 'underline': False, 'color': None, 'highlight': None}] if action == 'keep_current' else [])
     assert q['correct_choice_id'] is None
     assert any(i['code'] == 'missing_answer' for i in q['issues'])
     assert response.json()['revision'] > result.json()['revision']

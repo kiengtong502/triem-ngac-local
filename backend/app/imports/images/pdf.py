@@ -140,6 +140,29 @@ def _table_border(obj, bbox, table_bbox, cells):
             or (abs(x1 - x0) <= .5 and on_grid(y0, y1, (x0 + x1) / 2, False)))
 
 
+def _is_visible_shape(obj) -> bool:
+    from app.imports.readers.pdf import _color
+    kind = obj.get('object_type')
+    stroked = bool(obj.get('stroke', kind == 'line')) and _color(obj.get('stroking_color')) not in (None, '#FFFFFF')
+    filled = bool(obj.get('fill')) and _color(obj.get('non_stroking_color')) not in (None, '#FFFFFF')
+    return stroked or filled
+
+
+def _is_hollow_page_border(bbox, member_boxes, page_width: float, page_height: float) -> bool:
+    gw, gh = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    if gw < page_width * 0.7 or gh < page_height * 0.7:
+        return False
+    edge_band = 12.0
+    for mb in member_boxes:
+        on_left = mb[2] <= bbox[0] + edge_band
+        on_right = mb[0] >= bbox[2] - edge_band
+        on_top = mb[3] <= bbox[1] + edge_band
+        on_bottom = mb[1] >= bbox[3] - edge_band
+        if not (on_left or on_right or on_top or on_bottom):
+            return False
+    return True
+
+
 def extract_pdf_images(path: Path, document, limits: ImageLimits) -> ImageExtractionResult:
     from hashlib import sha256
     from dataclasses import replace
@@ -170,6 +193,8 @@ def extract_pdf_images(path: Path, document, limits: ImageLimits) -> ImageExtrac
                     result.issues.append({'code': 'pdf_vector_complexity_limit', 'page': page.page_number})
                     shapes = []
                 for obj in shapes:
+                    if not _is_visible_shape(obj):
+                        continue
                     bbox = _bounds(obj, page)
                     if (obj.get('fill') and bbox[3] - bbox[1] <= 24 and
                             any(_inside((c['x0'], c['top'], c['x1'], c['bottom']), bbox) for c in page.chars)):
@@ -180,14 +205,18 @@ def extract_pdf_images(path: Path, document, limits: ImageLimits) -> ImageExtrac
                         continue
                     if any(_table_border(obj, bbox, table.bbox, table.cells) for table in tables):
                         continue  # Table borders are layout; keep their text and any separate image occurrences.
-                    hits = [g for g in groups if _touch(g, bbox)]
+                    hits = [g for g in groups if _touch(g[0], bbox)]
+                    members = [bbox]
                     for g in hits:
                         groups.remove(g)
-                        bbox = _union(g, bbox)
-                    groups.append(bbox)
-                for bbox in groups:
+                        bbox = _union(g[0], bbox)
+                        members.extend(g[1])
+                    groups.append((bbox, members))
+                for bbox, members in groups:
                     if bbox[2] - bbox[0] < 8 or bbox[3] - bbox[1] < 8:
                         continue  # A lone underline is formatting, not a figure.
+                    if _is_hollow_page_border(bbox, members, float(page.width), float(page.height)):
+                        continue  # Full-page decorative border frames are not figures.
                     for block in document.blocks:
                         b = block.source.bbox
                         text = ''.join(r.text for r in block.runs).strip()

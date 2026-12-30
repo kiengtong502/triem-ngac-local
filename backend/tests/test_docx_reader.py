@@ -106,3 +106,53 @@ def test_unsupported_docx_objects_warn(tmp_path):
     warnings = {w.code: w for w in result.warnings}
     for code in ('docx_unsupported_textbox', 'docx_unsupported_equation', 'docx_unsupported_embedded_object'):
         assert code in warnings and warnings[code].source_refs
+
+
+def test_docx_italic_inheritance_and_explicit_off(tmp_path):
+    from docx import Document
+    from docx.enum.style import WD_STYLE_TYPE
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    path = tmp_path / 'italic.docx'
+    document = Document()
+    italic_style = document.styles.add_style('ItalicParagraph', WD_STYLE_TYPE.PARAGRAPH)
+    italic_style.font.italic = True
+
+    p1 = document.add_paragraph(style=italic_style)
+    p1.add_run('Inherited italic ')
+    off_zero = p1.add_run('Explicit off zero ')
+    off_zero.italic = False
+    off_false = p1.add_run('Explicit off false ')
+    el_false = OxmlElement('w:i')
+    el_false.set(qn('w:val'), 'false')
+    off_false._r.get_or_add_rPr().append(el_false)
+    off_off = p1.add_run('Explicit off keyword')
+    el_off = OxmlElement('w:i')
+    el_off.set(qn('w:val'), 'off')
+    off_off._r.get_or_add_rPr().append(el_off)
+
+    p2 = document.add_paragraph()
+    p2.add_run('Plain ')
+    r_italic = p2.add_run('Direct italic ')
+    r_italic.italic = True
+    r_both = p2.add_run('Bold italic')
+    r_both.bold = True
+    r_both.italic = True
+
+    document.save(path)
+    result = read_docx(path, uuid4())
+
+    runs_p1 = result.blocks[0].runs
+    assert [(r.text, r.italic) for r in runs_p1] == [
+        ('Inherited italic ', True),
+        ('Explicit off zero ', False),
+        ('Explicit off false ', False),
+        ('Explicit off keyword', False),
+    ]
+    runs_p2 = result.blocks[1].runs
+    assert [(r.text, r.bold, r.italic) for r in runs_p2] == [
+        ('Plain ', False, False),
+        ('Direct italic ', False, True),
+        ('Bold italic', True, True),
+    ]

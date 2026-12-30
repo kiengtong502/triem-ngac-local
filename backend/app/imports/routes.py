@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import Response
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import CurrentUser
@@ -16,7 +16,7 @@ from app.imports.schemas import (ImportStatus, MergeOperationSummary, MergePrevi
                                 MergeRequest, MergeResult, RetryImport, SourceBlockPage, UndoPreview,
                                 UndoPreviewRequest, UndoRequest, UndoResult)
 from app.imports.storage import pdf_page_count, resolve_stored_path, store_upload
-from app.library.models import Bank
+from app.library.models import Bank, Question
 from app.library.schemas import ErrorResponse
 from app.library.service import fail, lock_bank, require, require_owned_bank, require_owned_resource
 from app.library.routes import mutate
@@ -75,16 +75,50 @@ def undo(id: UUID, body: UndoRequest, session: DB, user: CurrentUser):
     return UndoResult(revision=result.revision)
 
 
+def _job_question_ids(job: ImportJob) -> list[UUID]:
+    if job.role != 'questions' or not isinstance(job.checkpoint, dict):
+        return []
+    ids: list[UUID] = []
+    for raw in job.checkpoint.get('questions') or ():
+        try:
+            ids.append(raw if isinstance(raw, UUID) else UUID(str(raw)))
+        except (ValueError, TypeError):
+            continue
+    return ids
+
+
+def _answered_question_ids(session: Session, question_ids: set[UUID]) -> set[UUID]:
+    if not question_ids:
+        return set()
+    answered: set[UUID] = set()
+    ordered = list(question_ids)
+    for start in range(0, len(ordered), 500):
+        chunk = ordered[start:start + 500]
+        answered.update(session.scalars(
+            select(Question.id).where(
+                Question.id.in_(chunk),
+                Question.correct_choice_id.is_not(None),
+            )
+        ))
+    return answered
+
+
 def status(job: ImportJob, *, session: Session | None = None,
-           filename: str | None = None, answer_entry_count: int | None = None) -> ImportStatus:
+           filename: str | None = None, answer_entry_count: int | None = None,
+           inline_answer_count: int | None = None) -> ImportStatus:
     if session is not None:
         from app.imports.image_candidates import image_counts
         if filename is None:
             filename = session.scalar(select(SourceDocument.filename).where(SourceDocument.id == job.document_id))
         if answer_entry_count is None:
             answer_entry_count = session.scalar(
-                select(func.count()).select_from(AnswerEntry).where(AnswerEntry.import_job_id == job.id)
+                select(func.count()).select_from(AnswerEntry).where(
+                    AnswerEntry.bank_id == job.bank_id,
+                    or_(AnswerEntry.document_id == job.document_id, AnswerEntry.import_job_id == job.id),
+                )
             ) or 0
+        if inline_answer_count is None:
+            inline_answer_count = len(_answered_question_ids(session, set(_job_question_ids(job))))
     return ImportStatus(
         image_discovery=session.get(SourceDocument, job.document_id).image_discovery if session else {'state': 'not_processed'},
         image_counts=image_counts(session, job.document_id) if session else {},
@@ -97,6 +131,7 @@ def status(job: ImportJob, *, session: Session | None = None,
         total_units=job.total_units,
         imported_count=job.imported_count,
         answer_entry_count=answer_entry_count or 0,
+        inline_answer_count=inline_answer_count or 0,
         issue_count=job.issue_count,
         error_code=job.error_code,
     )
@@ -110,13 +145,27 @@ def statuses(session: Session, jobs: list[ImportJob]) -> list[ImportStatus]:
     filenames = dict(session.execute(
         select(SourceDocument.id, SourceDocument.filename).where(SourceDocument.id.in_(doc_ids))
     ).all())
-    counts = dict(session.execute(
+    counts_by_doc = dict(session.execute(
+        select(AnswerEntry.document_id, func.count())
+        .where(AnswerEntry.document_id.in_(doc_ids))
+        .group_by(AnswerEntry.document_id)
+    ).all())
+    counts_by_job = dict(session.execute(
         select(AnswerEntry.import_job_id, func.count())
         .where(AnswerEntry.import_job_id.in_(job_ids))
         .group_by(AnswerEntry.import_job_id)
     ).all())
+    qids_by_job = {job.id: set(_job_question_ids(job)) for job in jobs}
+    all_qids = set().union(*qids_by_job.values()) if qids_by_job else set()
+    answered_qids = _answered_question_ids(session, all_qids)
     return [
-        status(job, session=session, filename=filenames.get(job.document_id), answer_entry_count=counts.get(job.id, 0))
+        status(
+            job,
+            session=session,
+            filename=filenames.get(job.document_id),
+            answer_entry_count=max(counts_by_doc.get(job.document_id, 0), counts_by_job.get(job.id, 0)),
+            inline_answer_count=len(qids_by_job[job.id] & answered_qids),
+        )
         for job in jobs
     ]
 
@@ -245,6 +294,14 @@ def retry(id: UUID, body: RetryImport, session: DB, user: CurrentUser):
                             checkpoint=previous.checkpoint)
             session.add(job)
             session.flush()
+            session.execute(
+                update(AnswerEntry)
+                .where(
+                    AnswerEntry.bank_id == previous.bank_id,
+                    or_(AnswerEntry.import_job_id == previous.id, AnswerEntry.document_id == previous.document_id),
+                )
+                .values(import_job_id=job.id)
+            )
             result = status(job, session=session)
         session.commit()
         return result

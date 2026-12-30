@@ -53,3 +53,21 @@ def test_raw_html_is_plain_text(tmp_path):
     path.write_text('<script>alert(1)</script>', encoding='utf-8')
     result = read_plaintext(path, uuid4(), 'md')
     assert '<script>alert(1)</script>' in ''.join(r.text for b in result.blocks for r in b.runs)
+
+
+def test_markdown_italic_and_bold_italic(tmp_path):
+    path = tmp_path / 'italic.md'
+    path.write_text('Tác phẩm *Lời kêu gọi* và _Bình Ngô_ cùng **đậm** và ***đậm nghiêng***.', encoding='utf-8')
+    result = read_plaintext(path, uuid4(), 'md')
+    runs = result.blocks[0].runs
+    assert [(r.text, r.bold, r.italic) for r in runs] == [
+        ('Tác phẩm ', False, False),
+        ('Lời kêu gọi', False, True),
+        (' và ', False, False),
+        ('Bình Ngô', False, True),
+        (' cùng ', False, False),
+        ('đậm', True, False),
+        (' và ', False, False),
+        ('đậm nghiêng', True, True),
+        ('.', False, False),
+    ]

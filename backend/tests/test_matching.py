@@ -174,6 +174,12 @@ def test_choice_labels_require_a_real_group(client, session, texts, label, index
     ('Part IV', 'Phần IV. Tô sáng', True),
     ('Phần 2', 'Part 2. Topic', True),
     ('Chapter III', 'Chương III. Topic', True),
+    ('CHƯƠNG NHẬP MÔN', 'CHƯƠNG NHẬP MÔN: ĐỐI TƯỢNG, CHỨC NĂNG', True),
+    ('Chuong nhap mon', 'CHƯƠNG NHẬP MÔN: ĐỐI TƯỢNG', True),
+    ('Chương mở đầu', 'Chương mở đầu. Tổng quan', True),
+    ('Chuong mo dau', 'Chương mở đầu: Giới thiệu', True),
+    ('Phần mở đầu', 'Chương mở đầu: Giới thiệu', False),
+    ('CHƯƠNG NHẬP MÔN', 'Chương 1: Nội dung', False),
     ('Chương 1', 'Phần 1', False),
     ('Phần II', 'Phần III', False),
 ])

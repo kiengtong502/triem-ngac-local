@@ -89,12 +89,23 @@ _SAFE_UNICODE_MAP = str.maketrans({
     '\u2064': '',
     '\ufeff': '',
     '\u2212': '-',
+    '\uf0b7': '•',
+    '\uf0a7': '▪',
+    '\uf0d8': '➢',
+    '\uf076': '❖',
+    '\uf0fc': '✓',
+    '\uf0a8': '▫',
+    '\uf06e': '■',
+    '\uf071': '❑',
 })
+_DATE_OR_BLANK_RE = re.compile(
+    r'(?:\b\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?\b|\b\d{1,2}\s*[/-]\s*\d{4}\b|\b\d{4}\s*[-–]\s*\d{4}\b|_{2,})'
+)
 _PROTECTED_EDGE_RE = re.compile(
-    r'^(?:(?i:(?:câu|bài|chương|phần|đáp\s+án)\b)|[A-D]\s*[.):]|\d+\s*[.)]\s+\S)'
+    r'^(?:(?i:(?:câu|bài)(?:\b|\s*\d)|(?:chương|phần|đáp\s+án)\b)|[A-D]\s*[.):]|\d+\s*[.)]\s+\S)'
 )
 _PROTECTED_LINE_PREFIX_RE = re.compile(
-    r'^\s*(?:(?:Câu|Bài|Chương|Phần)\s+\d+(?:\s*[.:)])?|Đáp\s+án(?:\s+đúng)?\s*[:.]?|(?:Lời\s+giải|Giải\s+thích|Hướng\s+dẫn)(?:\s+giải)?\s*[:.]?|\d+\s*[.)])',
+    r'^\s*(?:(?:(?:Câu|Bài)\s*|(?:Chương|Phần)\s+)\d+(?:\s*[.:)])?|Đáp\s+án(?:\s+đúng)?\s*[:.]?|(?:Lời\s+giải|Giải\s+thích|Hướng\s+dẫn)(?:\s+giải)?\s*[:.]?|\d+\s*[.)])',
     re.I,
 )
 _PROTECTED_CHOICE_LABEL_RE = re.compile(
@@ -174,9 +185,10 @@ def _normalize_char_text(text: str) -> str:
 def _is_encoding_error(text: str) -> bool:
     if not text:
         return False
-    if '\uFFFD' in text or _CID_RE.search(text):
+    normalized = _normalize_char_text(text)
+    if '\uFFFD' in normalized or _CID_RE.search(normalized):
         return True
-    return any(0xE000 <= ord(ch) <= 0xF8FF for ch in text)
+    return any(0xE000 <= ord(ch) <= 0xF8FF for ch in normalized)
 
 
 def _char_baseline(char) -> float:
@@ -223,8 +235,15 @@ def _runs(chars, underlines, highlights, char_order_key=None):
             for edge in underlines
         )
         highlight = next((color for bbox, color in highlights if _inside(char, bbox)), None)
-        run = TextRun(text=text, bold=any(s in char['fontname'].lower() for s in ('bold', 'black', 'heavy', 'demi')),
-                      underline=underline, color=_color(char.get('non_stroking_color')), highlight=highlight)
+        font_lower = char['fontname'].lower()
+        run = TextRun(
+            text=text,
+            bold=any(s in font_lower for s in ('bold', 'black', 'heavy', 'demi')),
+            italic=any(s in font_lower for s in ('italic', 'oblique', 'slant')),
+            underline=underline,
+            color=_color(char.get('non_stroking_color')),
+            highlight=highlight,
+        )
         if previous is not None:
             gap = float(char['x0']) - float(previous['x1'])
             wrapped_band = float(char['x0']) < float(previous['x0']) - 1.0
@@ -322,16 +341,51 @@ def _page_blocks(page, document_id, order):
     columns = gutter_clear and left_numbered and right_numbered
     column_bands = []
     if not columns:
+        sizes = sorted(float(c.get('size') or 0) for c in non_table_chars if float(c.get('size') or 0) > 0)
+        body_sz = sizes[len(sizes) // 2] if sizes else 12.0
+        min_gutter = max(18.0, 1.5 * body_sz)
+        col_marker = re.compile(r'^\s*(?P<prefix>Câu\s*)?(?P<num>\d+)(?P<punct>[.)])(?:\s+|$)', re.I)
+
+        def _is_col_marker(text: str, *, after_open_paren: bool = False):
+            m = col_marker.match(text)
+            if not m:
+                return None
+            if not m['prefix'] and m['punct'] == ')':
+                num_val = int(m['num'])
+                if after_open_paren or (1800 <= num_val <= 2100):
+                    return None
+            return m
+
         begin = None
         for line in lines:
-            left = ''.join(c['text'] for c in sorted(line, key=char_sort_key) if c['x1'] <= mid)
-            right = ''.join(c['text'] for c in sorted(line, key=char_sort_key) if c['x0'] >= mid)
-            marker = r'^\s*(?:Câu\s*)?\d+[.)]'
-            paired = re.match(marker, left, re.I) and re.match(marker, right, re.I)
+            sorted_line = sorted(line, key=char_sort_key)
+            left_chars = [c for c in sorted_line if c['x1'] <= mid]
+            right_chars = [c for c in sorted_line if c['x0'] >= mid]
+            left = ''.join(c['text'] for c in left_chars)
+            right = ''.join(c['text'] for c in right_chars)
             crosses = any(c['x0'] < mid < c['x1'] for c in line)
+            left_vis = [c for c in left_chars if c.get('text', '').strip()]
+            right_vis = [c for c in right_chars if c.get('text', '').strip()]
+            gutter = (
+                min(float(c['x0']) for c in right_vis) - max(float(c['x1']) for c in left_vis)
+                if left_vis and right_vis else 0.0
+            )
+            left_m = _is_col_marker(left)
+            right_m = _is_col_marker(right, after_open_paren=left.count('(') > left.count(')'))
+            paired = (
+                not crosses
+                and gutter >= min_gutter
+                and left_m is not None
+                and right_m is not None
+                and not (
+                    not left_m['prefix'] and not right_m['prefix']
+                    and left_m['punct'] == ')' and right_m['punct'] == ')'
+                    and int(left_m['num']) > int(right_m['num'])
+                )
+            )
             if paired and begin is None:
                 begin = min(eff_top(c) for c in line)
-            elif begin is not None and crosses and re.match(marker, left, re.I):
+            elif begin is not None and crosses and _is_col_marker(left):
                 column_bands.append((begin, min(eff_top(c) for c in line)))
                 begin = None
         if begin is not None:
@@ -814,7 +868,15 @@ def _detect_page_math_layout(page, chars, tables) -> _PageMathLayout:
                             for l_box, l_text in raw_line_entries
                         )
                         above_has_prose = any(id(c) in word_char_ids for c in above)
-                        if side or (below_gap <= max(4.5, 0.38 * avg_below_sz) and not below_starts_protected and not above_has_prose):
+                        below_has_prose = any(id(c) in word_char_ids for c in below)
+                        side_valid = False
+                        if side:
+                            side_mid_y = median((float(c['top']) + float(c['bottom'])) / 2.0 for c in side)
+                            above_mid_y = median((float(c['top']) + float(c['bottom'])) / 2.0 for c in above)
+                            side_valid = above_mid_y < side_mid_y - max(2.0, 0.18 * avg_above_sz)
+                        if not above_has_prose and not below_has_prose and (
+                            side_valid or (below_gap <= max(4.5, 0.38 * avg_below_sz) and not below_starts_protected)
+                        ):
                             host_top, host_mid = _pick_host_metrics(
                                 side,
                                 bar_mid_y - 0.5 * max(avg_above_sz, avg_below_sz, body_sz),
@@ -1478,10 +1540,10 @@ def _detect_page_math_layout(page, chars, tables) -> _PageMathLayout:
         row_last_mid = median((float(c['top']) + float(c['bottom'])) / 2.0 for c in valid_rows[-1])
         if not cand.is_tall:
             # For normal-height bracket glyphs, require the bracket to sit vertically between the stacked rows
-            # and have no matching inline closing bracket on its own baseline (avoids '(lựa chọn sai)').
+            # and have no matching inline closing bracket on its own baseline (avoids '(5/6/1862)', '(_____)', '(lựa chọn sai)').
             if not (row0_mid < b_mid_y - 1.5 and row_last_mid > b_mid_y + 1.5):
                 continue
-            if cand.bracket_kind in ('(', '[') and close_cand is None:
+            if cand.bracket_kind in ('(', '[', '{'):
                 close_txt = _TALL_BRACKET_CLOSE_MAP[cand.bracket_kind]
                 same_line_close = any(
                     _normalize_char_text(c.get('text', '')).strip() == close_txt
@@ -1490,6 +1552,22 @@ def _detect_page_math_layout(page, chars, tables) -> _PageMathLayout:
                     for c in visible_chars
                 )
                 if same_line_close:
+                    continue
+            if cand.bracket_kind in ('(', '[', '|'):
+                cand_base = _char_baseline(cand.chars[0])
+                has_same_baseline_interior = any(
+                    abs(_char_baseline(c) - cand_base) <= 2.0
+                    and float(c['x0']) >= bx1 - 1.0
+                    for r in valid_rows
+                    for c in r
+                )
+                if has_same_baseline_interior:
+                    continue
+                row_texts = [
+                    ''.join(_normalize_char_text(c.get('text', '')) for c in sorted(r, key=lambda ch: float(ch['x0'])))
+                    for r in valid_rows
+                ]
+                if any(_DATE_OR_BLANK_RE.search(rt) for rt in row_texts):
                     continue
 
         all_chars = [*cand.chars, *(c for r in valid_rows for c in r)]
