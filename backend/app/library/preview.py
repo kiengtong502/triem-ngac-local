@@ -19,7 +19,7 @@ def _is_marked_run(run: TextRun) -> bool:
 def build_clean_preview(question: QuestionDraft) -> CleanQuestion:
     choices = []
     needs_review = False
-    format_evidence = any(issue.code in {'bold_underline_answer', 'color_answer', 'highlight_answer'}
+    format_evidence = any(issue.code in {'bold_underline_answer', 'bold_answer', 'color_answer', 'highlight_answer'}
                           for issue in question.answer_evidence)
     for choice in question.choices:
         decision = question.choice_format_decisions.get(str(choice.id))

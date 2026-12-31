@@ -9,11 +9,23 @@ from app.imports.schemas import (
 )
 
 
-QUESTION = re.compile(r'^\s*(?:(?P<prefix>Câu|Bài)\s*)?(?P<number>\d+)\s*[.:)]\s*', re.I)
+QUESTION = re.compile(
+    r'^\s*(?:(?P<prefix>Câu|Bài)\s*)?(?P<number>\d+)(?(prefix)(?:\s*\([^()\r\n]{1,40}\))?)\s*[.:)]\s*',
+    re.I,
+)
 CHOICE = re.compile(r'(?<!\S)(?:\(([A-Z])\)|([A-Z])[.)])(?:[ \t]+|$)', re.I)
 EXPLANATION = re.compile(r'^\s*(?:Giải thích|Lời giải|Hướng dẫn)(?:\s+giải)?\s*[:.]?\s*', re.I)
 _CHAPTER_INDEX = r'(?:nhập\s+môn|nhap\s+mon|mở\s+đầu|mo\s+dau|\d+|[IVXLCDM]+)'
-CHAPTER = re.compile(rf'^\s*(?:Chương|Phần)\s+{_CHAPTER_INDEX}\b', re.I)
+_CHAPTER_RANGE_CONNECTOR = r'\s*(?:[-–—]|->|→|\b(?:đến|tới|to)\b)\s*(?:(?:Chương|Phần)\s+)?'
+_CHAPTER_SINGLE_INDEX = (
+    rf'(?:nhập\s+môn|nhap\s+mon|mở\s+đầu|mo\s+dau'
+    rf'|\d+\b(?!{_CHAPTER_RANGE_CONNECTOR}\d{{1,3}}\b)'
+    rf'|[IVXLCDM]+\b(?!{_CHAPTER_RANGE_CONNECTOR}(?-i:[IVXLCDM]+)\b))'
+)
+CHAPTER = re.compile(
+    rf'^\s*(?:Bộ\s+câu\s+hỏi(?:\s+(?:ôn\s+tập|trắc\s+nghiệm))?\s+)?(?P<chapter>(?:Chương|Phần)\s+{_CHAPTER_SINGLE_INDEX})',
+    re.I,
+)
 ANSWER_HEADING = re.compile(
     rf'^\s*(?:Bảng\s+)?đáp án(?:\s+đúng)?(?:\s+((?:Chương|Phần)\s+{_CHAPTER_INDEX}\b.*?))?\s*:?\s*$',
     re.I,
@@ -64,6 +76,120 @@ def _append(target, runs):
     if target and runs:
         target.append(TextRun(text='\n'))
     target.extend(runs)
+
+
+def _normalize_table_cell_text(text: str) -> str:
+    return re.sub(r'\s*[\r\n]+\s*', ' ', text).strip().replace('|', r'\|')
+
+
+def _coalesce_runs(runs: list[TextRun]) -> list[TextRun]:
+    merged: list[TextRun] = []
+    for run in runs:
+        if not run.text:
+            continue
+        if (merged
+                and merged[-1].bold == run.bold
+                and merged[-1].italic == run.italic
+                and merged[-1].underline == run.underline
+                and merged[-1].color == run.color
+                and merged[-1].highlight == run.highlight):
+            merged[-1] = merged[-1].model_copy(update={'text': merged[-1].text + run.text})
+        else:
+            merged.append(run)
+    return merged
+
+
+def _normalize_table_cell_runs(runs: list[TextRun]) -> list[TextRun]:
+    if not runs:
+        return []
+    if not any(r.bold or r.italic or r.underline or r.color or r.highlight for r in runs):
+        text = _normalize_table_cell_text(''.join(r.text for r in runs))
+        return [TextRun(text=text)] if text else []
+
+    normalized: list[TextRun] = []
+    pending_space_trim = False
+    for run in runs:
+        text = run.text
+        if pending_space_trim:
+            text = text.lstrip(' \t')
+            if text:
+                pending_space_trim = False
+        if not text:
+            continue
+        starts_with_newline = bool(re.match(r'^[ \t]*[\r\n]+', text))
+        ends_with_newline = bool(re.search(r'[\r\n]+[ \t]*$', text))
+        text = re.sub(r'[ \t]*[\r\n]+[ \t]*', ' ', text)
+        if starts_with_newline and normalized:
+            while normalized and not normalized[-1].text.rstrip(' \t'):
+                normalized.pop()
+            if normalized:
+                normalized[-1] = normalized[-1].model_copy(update={'text': normalized[-1].text.rstrip(' \t')})
+        if ends_with_newline:
+            pending_space_trim = True
+        if text:
+            normalized.append(run.model_copy(update={'text': text}))
+
+    while normalized:
+        stripped = normalized[0].text.lstrip()
+        if stripped:
+            normalized[0] = normalized[0].model_copy(update={'text': stripped})
+            break
+        normalized.pop(0)
+    while normalized:
+        stripped = normalized[-1].text.rstrip()
+        if stripped:
+            normalized[-1] = normalized[-1].model_copy(update={'text': stripped})
+            break
+        normalized.pop()
+
+    escaped = [
+        run.model_copy(update={'text': run.text.replace('|', r'\|')})
+        for run in normalized
+        if run.text
+    ]
+    return _coalesce_runs(escaped)
+
+
+def _extract_row_cell_runs(block: SourceBlock) -> list[list[TextRun]]:
+    cells = block.cells or []
+    plain = [[TextRun(text=t)] if (t := _normalize_table_cell_text(cell)) else [] for cell in cells]
+    if not any(r.bold or r.italic or r.underline or r.color or r.highlight for r in block.runs):
+        return plain
+    segments: list[list[TextRun]] = [[]]
+    for run in block.runs:
+        parts = run.text.split('\t')
+        for part_index, part in enumerate(parts):
+            if part_index > 0:
+                segments.append([])
+            if part:
+                segments[-1].append(run.model_copy(update={'text': part}))
+    if len(segments) != len(cells):
+        return plain
+    styled = [_normalize_table_cell_runs(segment) for segment in segments]
+    if all(''.join(r.text for r in s_runs) == ''.join(r.text for r in p_runs)
+           for s_runs, p_runs in zip(styled, plain, strict=True)):
+        return styled
+    return plain
+
+
+def _format_markdown_table(rows: list[SourceBlock]) -> list[TextRun]:
+    row_cells = [_extract_row_cell_runs(row) for row in rows]
+    col_count = max(len(cells) for cells in row_cells)
+    separator = '| ' + ' | '.join(['---'] * col_count) + ' |'
+    output: list[TextRun] = []
+    for row_index, cells in enumerate(row_cells):
+        if row_index > 0:
+            output.append(TextRun(text='\n'))
+        padded = cells + [[] for _ in range(col_count - len(cells))]
+        output.append(TextRun(text='| '))
+        for col_index, cell_runs in enumerate(padded):
+            if col_index > 0:
+                output.append(TextRun(text=' | '))
+            output.extend(cell_runs)
+        output.append(TextRun(text=' |'))
+        if row_index == 0:
+            output.append(TextRun(text='\n' + separator))
+    return _coalesce_runs(output)
 
 
 def _choice_label(match):
@@ -474,7 +600,7 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
 
         def chapter_key(title):
             marker = CHAPTER.match(title)
-            return (marker.group() if marker else title).strip().casefold()
+            return (marker['chapter'] if marker else title).strip().casefold()
 
         covered = {chapter_key(e.chapter_hint) for e in result.answer_entries if e.chapter_hint}
         previous_covered = all(chapter_key(c.title) in covered for c in result.chapters if c.id != chapter.id)
@@ -483,9 +609,28 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
             return chapter.title
         return None
 
+    pending_table_target: list[TextRun] | None = None
+    pending_table_rows: list[SourceBlock] = []
+
+    def flush_pending_table():
+        nonlocal pending_table_target, pending_table_rows
+        if pending_table_target is not None and pending_table_rows:
+            _append(pending_table_target, _format_markdown_table(pending_table_rows))
+        pending_table_target = None
+        pending_table_rows = []
+
+    def append_table_row(target: list[TextRun], row_block: SourceBlock):
+        nonlocal pending_table_target, pending_table_rows
+        if pending_table_target is not target:
+            flush_pending_table()
+            pending_table_target = target
+        pending_table_rows.append(row_block)
+
     for index, block in enumerate(blocks):
         text = _text(block)
+        is_multi_col_table_row = block.kind == 'table_row' and bool(block.cells) and len(block.cells) >= 2
         if not text.strip() and not block.cells:
+            flush_pending_table()
             if question is not None and any(block.id in a.get('block_ids', []) for a in document.anchors):
                 if block.source not in question.source_refs:
                     question.source_refs.append(block.source)
@@ -493,9 +638,11 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
                     question.choices[-1].source_refs.append(block.source)
             continue
         if TOC_HEADING.match(text) and not result.questions:
+            flush_pending_table()
             in_toc = True
             continue
         if TOC_LINE.search(text) and state in (State.UNCLASSIFIED, State.CHAPTER):
+            flush_pending_table()
             continue
         number = QUESTION.match(text)
         image_offsets = image_offsets_by_index[index]
@@ -510,11 +657,11 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
             image_offsets=image_offsets,
             allowed_tight_labels=allowed_tight,
         )
-        if not number and not choices and state == State.STEM:
+        if not number and not choices and not is_multi_col_table_row and state == State.STEM:
             bare_a = _bare_choice_a_match(blocks, index, image_offsets_by_index)
             if bare_a:
                 choices = [bare_a]
-        elif not number and not choices and state == State.CHOICES and question is not None:
+        elif not number and not choices and not is_multi_col_table_row and state == State.CHOICES and question is not None:
             bare_next = _bare_next_choice_match(
                 blocks,
                 index,
@@ -535,6 +682,7 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
         )
         if in_toc:
             if TOC_LINE.search(text):
+                flush_pending_table()
                 continue
             if starts_question:
                 in_toc = False
@@ -543,15 +691,19 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
             elif heading and not _looks_like_toc_continuation(blocks, index, image_offsets_by_index):
                 in_toc = False
             else:
+                flush_pending_table()
                 continue
         if not result.questions and (is_chapter or heading) and _looks_like_toc_continuation(blocks, index, image_offsets_by_index, max_lookahead=2):
+            flush_pending_table()
             continue
         if heading:
+            flush_pending_table()
             state = State.ANSWER_TABLE
             answer_chapter_hint = (heading.group(1).strip() if heading.group(1) else None) or inherited_answer_chapter(index)
             table_numbers = []
             continue
         if is_chapter:
+            flush_pending_table()
             if state == State.ANSWER_TABLE and _chapter_continues_answer_table(blocks, index, image_offsets_by_index):
                 answer_chapter_hint = text.strip()
                 continue
@@ -563,6 +715,7 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
         if state == State.ANSWER_TABLE and ANSWER_TABLE_HEADER.match(text):
             continue
         if state == State.CHOICES and block.kind == 'heading' and not choices and not starts_question:
+            flush_pending_table()
             unclassified(block)
             question = None
             state = State.UNCLASSIFIED
@@ -570,6 +723,7 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
         styled_heading = block.kind == 'heading' or (state == State.CHAPTER and all(r.bold for r in block.runs if r.text.strip()))
         subsection = re.match(r'^\s*(?:[IVXLCDM]+\s*[-–.:)]|\*)', text, re.I)
         if styled_heading and not number and not choices and not (state == State.ANSWER_TABLE and ANSWER_PAIR.search(text)):
+            flush_pending_table()
             if state == State.CHAPTER and not subsection:
                 chapter.title += ' ' + text.strip()
             else:
@@ -578,7 +732,10 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
             continue
         if block.kind == 'table_row' and block.cells:
             cells = [c.strip() for c in block.cells]
-            if cells[0].casefold() in ('câu', 'câu hỏi', 'stt') and (any(c.casefold() == 'đáp án' for c in cells[1:]) or all(c.isdigit() for c in cells[1:])):
+            if (cells[0].casefold() in ('câu', 'câu hỏi', 'stt')
+                    and (any(c.casefold() in ('đáp án', 'đáp án đúng') for c in cells[1:])
+                         or (len(cells) > 1 and all(c.isdigit() for c in cells[1:])))):
+                flush_pending_table()
                 if state != State.ANSWER_TABLE:
                     answer_chapter_hint = inherited_answer_chapter(index)
                 state = State.ANSWER_TABLE
@@ -616,6 +773,7 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
                 unclassified(block)
             continue
         if starts_question:
+            flush_pending_table()
             if state == State.ANSWER_TABLE and answer_chapter_hint:
                 chapter = next((c for c in result.chapters if c.title == answer_chapter_hint), None)
                 if chapter is None:
@@ -633,14 +791,16 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
                 continue
             choices = inline_choices
         if question is None:
+            flush_pending_table()
             unclassified(block)
             state = State.UNCLASSIFIED
             continue
         if block.source not in question.source_refs:
             question.source_refs.append(block.source)
-        explanation = EXPLANATION.match(text)
-        inline_answer = INLINE_ANSWER.match(text)
+        explanation = None if is_multi_col_table_row else EXPLANATION.match(text)
+        inline_answer = None if is_multi_col_table_row else INLINE_ANSWER.match(text)
         if inline_answer and state == State.CHOICES:
+            flush_pending_table()
             state = State.EXPLANATION
             explanation_block_ids_by_q.setdefault(question.id, set()).add(block.id)
             question.answer_evidence.append(Issue(code='explicit_answer', message=f'Đáp án: {inline_answer.group(1).upper()}',
@@ -649,8 +809,13 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
         elif explanation or state == State.EXPLANATION:
             state = State.EXPLANATION
             explanation_block_ids_by_q.setdefault(question.id, set()).add(block.id)
-            _append(question.explanation, slice_runs(block.runs, explanation.end()) if explanation else block.runs)
+            if is_multi_col_table_row:
+                append_table_row(question.explanation, block)
+            else:
+                flush_pending_table()
+                _append(question.explanation, slice_runs(block.runs, explanation.end()) if explanation else block.runs)
         elif choices:
+            flush_pending_table()
             previous = _text(blocks[index - 1]) if index else ''
             choices = _with_column_choice(text[choice_offset:], choices, previous, following)
             for i, match in enumerate(choices):
@@ -670,12 +835,21 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
                 choice_labels[choice_id] = label
                 question.choices.append(ChoiceDraft(id=choice_id, content=content, source_refs=[block.source]))
             state = State.CHOICES
-        elif state == State.CHOICES and not re.match(r'^\s*Đáp án', text, re.I):
-            _append(question.choices[-1].content, block.runs)
+        elif state == State.CHOICES and (is_multi_col_table_row or not re.match(r'^\s*Đáp án', text, re.I)):
+            if is_multi_col_table_row:
+                append_table_row(question.choices[-1].content, block)
+            else:
+                flush_pending_table()
+                _append(question.choices[-1].content, block.runs)
             if block.source not in question.choices[-1].source_refs:
                 question.choices[-1].source_refs.append(block.source)
         else:
-            _append(question.stem, block.runs)
+            if is_multi_col_table_row:
+                append_table_row(question.stem, block)
+            else:
+                flush_pending_table()
+                _append(question.stem, block.runs)
+    flush_pending_table()
     if result.questions:
         # Once labels are stripped, position must retain their meaning in column layouts.
         for question in result.questions:

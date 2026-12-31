@@ -102,10 +102,13 @@ _DATE_OR_BLANK_RE = re.compile(
     r'(?:\b\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?\b|\b\d{1,2}\s*[/-]\s*\d{4}\b|\b\d{4}\s*[-–]\s*\d{4}\b|_{2,})'
 )
 _PROTECTED_EDGE_RE = re.compile(
-    r'^(?:(?i:(?:câu|bài)(?:\b|\s*\d)|(?:chương|phần|đáp\s+án)\b)|[A-D]\s*[.):]|\d+\s*[.)]\s+\S)'
+    r'^(?:(?i:(?:câu|bài)(?:\b|\s*\d+(?:\s*\([^()\r\n]{1,40}\))?)|(?:bộ\s+câu\s+hỏi(?:\s+(?:ôn\s+tập|trắc\s+nghiệm))?\s+)?(?:chương|phần)\b|đáp\s+án\b)|[A-D]\s*[.):]|\d+\s*[.)]\s+\S)'
+)
+_RUNNING_EDGE_EXEMPT_RE = re.compile(
+    r'^(?:(?i:(?:câu|bài)(?:\b|\s*\d+(?:\s*\([^()\r\n]{1,40}\))?)|đáp\s+án\b|(?:lời\s+giải|giải\s+thích|hướng\s+dẫn)(?:\s+giải)?\b)|[A-D]\s*[.):]|\d+\s*[.)]\s+\S)'
 )
 _PROTECTED_LINE_PREFIX_RE = re.compile(
-    r'^\s*(?:(?:(?:Câu|Bài)\s*|(?:Chương|Phần)\s+)\d+(?:\s*[.:)])?|Đáp\s+án(?:\s+đúng)?\s*[:.]?|(?:Lời\s+giải|Giải\s+thích|Hướng\s+dẫn)(?:\s+giải)?\s*[:.]?|\d+\s*[.)])',
+    r'^\s*(?:(?:Câu|Bài)\s*\d+(?:\s*\([^()\r\n]{1,40}\))?(?:\s*[.:)])?|(?:Chương|Phần)\s+\d+(?:\s*[.:)])?|Đáp\s+án(?:\s+đúng)?\s*[:.]?|(?:Lời\s+giải|Giải\s+thích|Hướng\s+dẫn)(?:\s+giải)?\s*[:.]?|\d+\s*[.)])',
     re.I,
 )
 _PROTECTED_CHOICE_LABEL_RE = re.compile(
@@ -178,6 +181,134 @@ def _highlights(page):
     return highlights
 
 
+def _has_large_raster_background(page) -> bool:
+    images = page.images or ()
+    if not images:
+        return False
+    bx0, by0, bx1, by1 = (float(v) for v in page.bbox)
+    page_area = max(0.0, bx1 - bx0) * max(0.0, by1 - by0)
+    if page_area <= 0:
+        return False
+    for im in images:
+        ix0 = max(bx0, float(im.get('x0', 0.0)))
+        iy0 = max(by0, float(im.get('top', 0.0)))
+        ix1 = min(bx1, float(im.get('x1', 0.0)))
+        iy1 = min(by1, float(im.get('bottom', 0.0)))
+        if ix1 > ix0 and iy1 > iy0 and ((ix1 - ix0) * (iy1 - iy0)) >= 0.5 * page_area:
+            return True
+    return False
+
+
+def _raster_background_highlights(path: Path | None, page, chars, pdfium_doc=None) -> list[tuple[tuple[float, float, float, float], str]]:
+    """Fallback highlight detector for PDFs where highlights are baked into a full-page raster background."""
+    if not chars or (pdfium_doc is None and path is None) or not _has_large_raster_background(page):
+        return []
+    page_idx = page.page_number - 1
+    if page_idx < 0:
+        return []
+    rgb_img = None
+    try:
+        with _RENDER_LOCK:
+            owned_doc = pdfium.PdfDocument(path) if pdfium_doc is None else None
+            doc = owned_doc if owned_doc is not None else pdfium_doc
+            try:
+                if page_idx >= len(doc):
+                    return []
+                with closing(doc[page_idx]) as pdf_page:
+                    with closing(pdf_page.render(scale=1.0)) as bitmap:
+                        pil_img = bitmap.to_pil()
+                        try:
+                            rgb_img = pil_img.convert('RGB')
+                        finally:
+                            pil_img.close()
+            finally:
+                if owned_doc is not None:
+                    owned_doc.close()
+        w, h = rgb_img.size
+        bx0, by0, bx1, by1 = (float(v) for v in page.bbox)
+        pw, ph = bx1 - bx0, by1 - by0
+        if pw <= 0 or ph <= 0 or w <= 0 or h <= 0:
+            return []
+        sx, sy = w / pw, h / ph
+        raw = rgb_img.tobytes()
+        stride = w * 3
+    except Exception:
+        return []
+    finally:
+        if rgb_img is not None:
+            rgb_img.close()
+
+    hits: list[tuple[float, float, float, float, float, str]] = []
+    for char in chars:
+        if not _normalize_char_text(char.get('text', '')).strip():
+            continue
+        cx0 = float(char['x0'])
+        cy0 = float(char['top'])
+        cx1 = float(char['x1'])
+        cy1 = float(char['bottom'])
+        if cx1 <= cx0 or cy1 <= cy0:
+            continue
+        px0 = max(0, min(w - 1, int((cx0 - bx0) * sx)))
+        px1 = max(px0 + 1, min(w, int((cx1 - bx0) * sx + 0.5)))
+        py0 = max(0, min(h - 1, int((cy0 - by0) * sy)))
+        py1 = max(py0 + 1, min(h, int((cy1 - by0) * sy + 0.5)))
+        non_dark = 0
+        white_count = 0
+        rs: list[int] = []
+        gs: list[int] = []
+        bs: list[int] = []
+        for y in range(py0, py1):
+            row_base = y * stride
+            for x in range(px0, px1):
+                idx = row_base + x * 3
+                r = raw[idx]
+                g = raw[idx + 1]
+                b = raw[idx + 2]
+                mx = r if r >= g and r >= b else (g if g >= b else b)
+                if mx < 160:
+                    continue
+                if (299 * r + 587 * g + 114 * b) < 140000:
+                    continue
+                non_dark += 1
+                mn = r if r <= g and r <= b else (g if g <= b else b)
+                if mn >= 225 and (mx - mn) < 30:
+                    white_count += 1
+                elif mx >= 180 and (mx - mn) >= 45:
+                    rs.append(r)
+                    gs.append(g)
+                    bs.append(b)
+        if non_dark > 0 and len(rs) * 4 >= non_dark and len(rs) > white_count:
+            rs.sort()
+            gs.sort()
+            bs.sort()
+            mid = len(rs) // 2
+            qr = min(255, ((rs[mid] + 25) // 51) * 51)
+            qg = min(255, ((gs[mid] + 25) // 51) * 51)
+            qb = min(255, ((bs[mid] + 25) // 51) * 51)
+            color = f'#{qr:02X}{qg:02X}{qb:02X}'
+            hits.append((cx0, cy0, cx1, cy1, float(char.get('size') or 12.0), color))
+
+    if not hits:
+        return []
+    hits.sort(key=lambda item: (round(item[1] / 4.0), item[0]))
+    merged: list[tuple[tuple[float, float, float, float], str]] = []
+    mx0, my0, mx1, my1, msz, mcol = hits[0]
+    for cx0, cy0, cx1, cy1, csz, ccol in hits[1:]:
+        same_line = abs(cy0 - my0) <= max(4.0, 0.4 * max(msz, csz))
+        close_x = cx0 <= mx1 + max(12.0, 1.5 * max(msz, csz)) and cx0 >= mx0 - 2.0
+        if ccol == mcol and same_line and close_x:
+            mx0 = min(mx0, cx0)
+            my0 = min(my0, cy0)
+            mx1 = max(mx1, cx1)
+            my1 = max(my1, cy1)
+            msz = max(msz, csz)
+        else:
+            merged.append(((mx0, my0, mx1, my1), mcol))
+            mx0, my0, mx1, my1, msz, mcol = cx0, cy0, cx1, cy1, csz, ccol
+    merged.append(((mx0, my0, mx1, my1), mcol))
+    return merged
+
+
 def _normalize_char_text(text: str) -> str:
     return text.translate(_SAFE_UNICODE_MAP)
 
@@ -229,8 +360,8 @@ def _runs(chars, underlines, highlights, char_order_key=None):
             previous = char
             continue
         underline = any(
-            abs(edge['bottom'] - char['bottom']) <= max(3, char['size'] * .25)
-            and edge['top'] >= char['bottom'] - 2
+            edge['top'] >= _char_baseline(char) - 1.0
+            and edge['bottom'] <= char['bottom'] + max(3, char['size'] * .25)
             and edge['x0'] <= (char['x0'] + char['x1']) / 2 <= edge['x1']
             for edge in underlines
         )
@@ -268,18 +399,46 @@ def _is_neutral_dark(color: str | None) -> bool:
     return max(r, g, b) <= 64 and (max(r, g, b) - min(r, g, b)) <= 24
 
 
-def _visible_table_edge(obj) -> bool:
+def _visible_vertical_edges(page) -> list[tuple[float, float, float, float]]:
+    edges: list[tuple[float, float, float, float]] = []
+    for line in page.lines:
+        if (line.get('stroke', True)
+                and _color(line.get('stroking_color')) not in (None, '#FFFFFF')
+                and float(line['x1']) - float(line['x0']) <= 3.0
+                and float(line['bottom']) - float(line['top']) >= 8.0):
+            edges.append((float(line['x0']), float(line['top']), float(line['x1']), float(line['bottom'])))
+    for rect in page.rects:
+        visible = (
+            (rect.get('fill') and _color(rect.get('non_stroking_color')) not in (None, '#FFFFFF'))
+            or (rect.get('stroke') and _color(rect.get('stroking_color')) not in (None, '#FFFFFF'))
+        )
+        if (visible
+                and float(rect['x1']) - float(rect['x0']) <= 3.0
+                and float(rect['bottom']) - float(rect['top']) >= 8.0):
+            edges.append((float(rect['x0']), float(rect['top']), float(rect['x1']), float(rect['bottom'])))
+    return edges
+
+
+def _visible_table_edge(obj, vertical_edges: list[tuple[float, float, float, float]] | None = None) -> bool:
     if obj.get('object_type') == 'rect' and not obj.get('stroke'):
-        if _color(obj.get('non_stroking_color')) in (None, '#FFFFFF'):
+        if not obj.get('fill') or _color(obj.get('non_stroking_color')) in (None, '#FFFFFF'):
             return False
         if obj.get('height', 0) <= 2:
-            return False
+            if not vertical_edges:
+                return False
+            h_box = (float(obj['x0']), float(obj['top']), float(obj['x1']), float(obj['bottom']))
+            return any(_touch_xy(h_box, v_box, 3.0, 3.0) for v_box in vertical_edges)
     return True
 
 
-def _page_blocks(page, document_id, order):
+def _find_page_tables(page):
+    vertical_edges = _visible_vertical_edges(page)
+    return page.filter(lambda obj: _visible_table_edge(obj, vertical_edges)).find_tables()
+
+
+def _page_blocks(page, document_id, order, *, pdf_path: Path | None = None, get_pdfium_doc: Callable[[], object] | None = None):
     chars = page.dedupe_chars().chars
-    tables = page.filter(_visible_table_edge).find_tables()
+    tables = _find_page_tables(page)
     math_layout = _detect_page_math_layout(page, chars, tables)
     math_shape_ids = math_layout.math_shape_ids
     char_host_top = math_layout.char_host_top
@@ -300,6 +459,9 @@ def _page_blocks(page, document_id, order):
                       and ((rect.get('fill') and _color(rect.get('non_stroking_color')) not in (None, '#FFFFFF'))
                            or (rect.get('stroke') and _color(rect.get('stroking_color')) not in (None, '#FFFFFF'))))
     highlights = _highlights(page)
+    if not highlights and chars and (pdf_path is not None or get_pdfium_doc is not None) and _has_large_raster_background(page):
+        pdfium_doc = get_pdfium_doc() if get_pdfium_doc is not None else None
+        highlights = _raster_background_highlights(pdf_path, page, chars, pdfium_doc=pdfium_doc)
     items = []
     for table in tables:
         image_table = any(_inside({'x0': i['x0'], 'x1': i['x1'], 'top': i['top'], 'bottom': i['bottom']}, table.bbox) for i in page.images)
@@ -2270,7 +2432,7 @@ def _math_clusters_to_issues(layout: _PageMathLayout, page, blocks, block_char_i
 def analyze_page_math_lines(page, chars=None):
     """Return math-aware grouped lines, char_order_map, and protected label boxes for a PDF page."""
     page_chars = chars if chars is not None else page.dedupe_chars().chars
-    tables = page.filter(_visible_table_edge).find_tables()
+    tables = _find_page_tables(page)
     layout = _detect_page_math_layout(page, page_chars, tables)
     non_table_chars = [c for c in page_chars if not any(_inside(c, t.bbox) for t in tables)]
     lines = _group_chars_into_lines(non_table_chars, layout.char_host_top)
@@ -2315,7 +2477,7 @@ def _filter_running_edge_blocks(blocks: list[SourceBlock], page_heights: dict[in
         else:
             continue
         text = ''.join(r.text for r in block.runs).strip()
-        if not text or _PROTECTED_EDGE_RE.match(text):
+        if not text or _RUNNING_EDGE_EXEMPT_RE.match(text):
             continue
         normalized, had_page_num = _normalize_edge_text(text, page)
         candidates[idx] = (edge, normalized, had_page_num)
@@ -2353,31 +2515,49 @@ def read_pdf(path: Path, document_id: UUID,
                                      message='PDF được mã hóa; cần bản không mã hóa.' if encrypted else f'Không đọc được PDF ({type(exc).__name__}).'))
         return result
     page_heights: dict[int, float] = {}
-    with pdf:
-        try:
-            pages = pdf.pages
-        except Exception as exc:
-            result.warnings.append(Issue(code='pdf_corrupted', message=f'Không đọc được danh sách trang ({type(exc).__name__}).'))
-            return result
-        for page in pages:
+    pdfium_doc = None
+    pdfium_failed = False
+
+    def _get_pdfium_doc():
+        nonlocal pdfium_doc, pdfium_failed
+        if pdfium_doc is None and not pdfium_failed:
             try:
-                page_heights[page.page_number] = float(page.height)
-                result.anchors.append({'kind': 'pdf_page', 'page': page.page_number, 'width': float(page.width), 'height': float(page.height)})
-                blocks, math_warnings = _page_blocks(page, document_id, len(result.blocks))
-                result.warnings.extend(math_warnings)
-                if not page.chars and page.images:
-                    result.warnings.append(Issue(code='pdf_no_text_layer', message='Trang PDF không có lớp chữ; cần OCR trước khi nhập.',
-                                                 source_refs=[SourceRef(document_id=document_id, block_ids=[], page=page.page_number)]))
+                with _RENDER_LOCK:
+                    pdfium_doc = pdfium.PdfDocument(path)
+            except Exception:
+                pdfium_failed = True
+        return pdfium_doc
+
+    try:
+        with pdf:
+            try:
+                pages = pdf.pages
             except Exception as exc:
-                result.warnings.append(Issue(code='pdf_corrupted', message=f'Không đọc được trang ({type(exc).__name__}).',
-                                             source_refs=[SourceRef(document_id=document_id, block_ids=[], page=page.page_number)]))
-                break
-            finally:
-                page.flush_cache()
-                page.get_textmap.cache_clear()
-            result.blocks.extend(blocks)
-            if on_unit is not None:
-                on_unit(blocks)
+                result.warnings.append(Issue(code='pdf_corrupted', message=f'Không đọc được danh sách trang ({type(exc).__name__}).'))
+                return result
+            for page in pages:
+                try:
+                    page_heights[page.page_number] = float(page.height)
+                    result.anchors.append({'kind': 'pdf_page', 'page': page.page_number, 'width': float(page.width), 'height': float(page.height)})
+                    blocks, math_warnings = _page_blocks(page, document_id, len(result.blocks), pdf_path=path, get_pdfium_doc=_get_pdfium_doc)
+                    result.warnings.extend(math_warnings)
+                    if not page.chars and page.images:
+                        result.warnings.append(Issue(code='pdf_no_text_layer', message='Trang PDF không có lớp chữ; cần OCR trước khi nhập.',
+                                                     source_refs=[SourceRef(document_id=document_id, block_ids=[], page=page.page_number)]))
+                except Exception as exc:
+                    result.warnings.append(Issue(code='pdf_corrupted', message=f'Không đọc được trang ({type(exc).__name__}).',
+                                                 source_refs=[SourceRef(document_id=document_id, block_ids=[], page=page.page_number)]))
+                    break
+                finally:
+                    page.flush_cache()
+                    page.get_textmap.cache_clear()
+                result.blocks.extend(blocks)
+                if on_unit is not None:
+                    on_unit(blocks)
+    finally:
+        if pdfium_doc is not None:
+            with _RENDER_LOCK:
+                pdfium_doc.close()
     if len(page_heights) >= 3:
         result.blocks = _filter_running_edge_blocks(result.blocks, page_heights)
         kept_ids = {block.id for block in result.blocks}

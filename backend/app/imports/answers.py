@@ -2,8 +2,8 @@
 import re
 from uuid import UUID
 
-from app.imports.parser import choice_label, slice_runs
-from app.imports.schemas import ChoiceDraft, Issue, ParsedDocument
+from app.imports.parser import CHOICE, choice_label, slice_runs
+from app.imports.schemas import ChoiceDraft, Issue, ParsedDocument, TextRun
 
 
 EXPLICIT = re.compile(r'Đáp án(?:\s+đúng)?\s*(?:[:：]|là)\s*\(?([A-Z])\b\)?[.:：]?', re.I)
@@ -18,6 +18,30 @@ def _is_neutral_dark(color: str | None) -> bool:
     except ValueError:
         return True
     return max(r, g, b) <= 64 and (max(r, g, b) - min(r, g, b)) <= 24
+
+
+def _choice_body_runs(runs: list[TextRun]) -> list[TextRun]:
+    text = ''.join(r.text for r in runs)
+    leading_ws = len(text) - len(text.lstrip())
+    stripped = text[leading_ws:]
+    if choice_label(stripped) is not None:
+        match = CHOICE.match(stripped)
+        if match:
+            body = slice_runs(runs, leading_ws + match.end())
+            if any(ch.isalnum() for r in body for ch in r.text):
+                return body
+    return runs
+
+
+def _is_fully_bold(runs: list[TextRun]) -> bool:
+    total = 0
+    bold = 0
+    for run in _choice_body_runs(runs):
+        count = sum(1 for ch in run.text if ch.isalnum())
+        total += count
+        if run.bold:
+            bold += count
+    return total > 0 and (bold / total) >= 0.8
 
 
 def resolve_inline_answers(parsed: ParsedDocument) -> ParsedDocument:
@@ -90,6 +114,13 @@ def resolve_inline_answers(parsed: ParsedDocument) -> ParsedDocument:
             for choice in question.choices:
                 if choice.id in signal:
                     evidence.append(Issue(code=code, message=f'Lựa chọn {label_by_choice_id[choice.id]} có bằng chứng định dạng.',
+                                          question_id=question.id, source_refs=choice.source_refs or question.source_refs))
+                    candidates.add(choice.id)
+        if not candidates and not invalid_explicit and len(question.choices) >= 2:
+            bold_choices = [choice for choice in question.choices if _is_fully_bold(choice.content)]
+            if 0 < len(bold_choices) < len(question.choices):
+                for choice in bold_choices:
+                    evidence.append(Issue(code='bold_answer', message=f'Lựa chọn {label_by_choice_id[choice.id]} có bằng chứng định dạng.',
                                           question_id=question.id, source_refs=choice.source_refs or question.source_refs))
                     candidates.add(choice.id)
         question.answer_evidence = evidence

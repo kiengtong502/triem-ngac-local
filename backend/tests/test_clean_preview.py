@@ -174,3 +174,35 @@ def test_italic_does_not_trigger_format_review_and_is_preserved_when_stripping(c
     assert r0['bold'] is False and r0['underline'] is False and r0['italic'] is False
     assert r1['bold'] is False and r1['underline'] is False and r1['color'] is None and r1['highlight'] is None
     assert r1['italic'] is True
+
+
+def test_bold_answer_strips_bold_without_format_review(client):
+    bank, q = make_question(client)
+    ref = {'document_id': str(uuid4()), 'block_ids': ['b1']}
+    q.update(
+        correct_choice_id=q['choices'][1]['id'],
+        answer_evidence=[{'code': 'bold_answer', 'message': 'Lựa chọn B có bằng chứng định dạng.', 'source_refs': [ref]}],
+    )
+    q['choices'][1]['content'] = [
+        {'text': 'B. Phần mềm độc hại ', 'bold': True},
+        {'text': '(Malware)', 'bold': True, 'italic': True},
+    ]
+    saved = add_question(client, bank, q)
+    result = preview(client, saved)
+    assert_clean(result)
+    assert result['issues'] == []
+    r0, r1 = result['choices'][1]['content']
+    assert r0['bold'] is False and r0['italic'] is False
+    assert r1['bold'] is False and r1['italic'] is True
+
+    # A non-correct bold choice still requires format_review confirmation.
+    bank2, q2 = make_question(client)
+    q2.update(
+        correct_choice_id=q2['choices'][0]['id'],
+        answer_evidence=[{'code': 'color_answer', 'message': 'Lựa chọn A có bằng chứng định dạng.', 'source_refs': [ref]}],
+    )
+    q2['choices'][0]['content'] = [{'text': 'A. Đỏ', 'color': '#FF0000'}]
+    q2['choices'][1]['content'] = [{'text': 'B. Đậm nhầm', 'bold': True}]
+    saved2 = add_question(client, bank2, q2)
+    result2 = preview(client, saved2)
+    assert [i['code'] for i in result2['issues']] == ['format_review']

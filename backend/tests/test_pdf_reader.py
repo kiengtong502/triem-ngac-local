@@ -24,7 +24,6 @@ def test_case7_white_background_is_not_answer_underline(tmp_path):
     c.setFillColorRGB(0, 0, 0)
     c.setFont('Helvetica-Bold', 12)
     c.drawString(40, 720, 'A. First')
-    c.setFont('Helvetica', 12)
     c.drawString(40, 690, 'B. Second')
     c.setStrokeColorRGB(1, 1, 1)
     c.line(40, 688, 110, 688)
@@ -237,7 +236,8 @@ def test_protected_question_choice_chapter_answer_at_page_edges_are_not_filtered
     c = Canvas(str(path), pagesize=(600, 800))
     for page_idx in range(1, 6):
         c.setFont(font, 11)
-        c.drawString(40, 775, 'Chương 1: Mở đầu')
+        if page_idx == 1:
+            c.drawString(40, 775, 'Chương 1: Mở đầu')
         if page_idx in (1, 3):
             c.drawString(40, 755, f'Câu {page_idx}: Nội dung sát mép trên')
         else:
@@ -251,7 +251,7 @@ def test_protected_question_choice_chapter_answer_at_page_edges_are_not_filtered
     document = pdf.read_pdf(path, uuid4())
     texts = [''.join(r.text for r in b.runs).strip() for b in document.blocks]
     assert [b.order for b in document.blocks] == list(range(len(document.blocks)))
-    assert texts.count('Chương 1: Mở đầu') == 5
+    assert texts.count('Chương 1: Mở đầu') == 1
     assert 'Câu 1: Nội dung sát mép trên' in texts
     assert 'Câu 3: Nội dung sát mép trên' in texts
     assert texts.count('1. Câu hỏi đánh số sát mép trên') == 3
@@ -928,3 +928,191 @@ def test_pdf_detects_italic_and_preserves_run_boundaries(tmp_path):
     ]
     merged = pdf._runs(synthetic_chars, [], [])
     assert [(r.text, r.italic) for r in merged] == [('A', False), ('BC', True)]
+
+
+def test_filled_thin_rect_table_borders_produce_full_markdown_table(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+    from app.imports.parser import parse_document
+
+    pdf = importlib.import_module('app.imports.readers.pdf')
+    path = tmp_path / 'filled_rect_table.pdf'
+    c = Canvas(str(path), pagesize=(600, 800))
+    c.setFillColorRGB(0, 0, 0)
+    c.setFont('Helvetica', 12)
+    c.drawString(50, 740, '1. Compare the following data:')
+
+    # Header shading + 0.75pt filled (non-stroked) horizontal and vertical borders (Edge/Chrome/Word style).
+    xs = [50, 180, 320]
+    ys = [720, 690, 660, 630]
+    c.setFillColorRGB(0.95, 0.95, 0.95)
+    c.rect(xs[0], ys[1], xs[-1] - xs[0], ys[0] - ys[1], fill=1, stroke=0)
+    c.setFillColorRGB(0, 0, 0)
+    for y in ys:
+        c.rect(xs[0], y, xs[-1] - xs[0], 0.75, fill=1, stroke=0)
+    for x in xs:
+        c.rect(x, ys[-1], 0.75, ys[0] - ys[-1] + 0.75, fill=1, stroke=0)
+
+    rows_data = [('Year', 'Value'), ('2021', '120'), ('2022', '138')]
+    for idx, (col1, col2) in enumerate(rows_data):
+        text_y = ys[idx] - 20
+        c.drawString(xs[0] + 10, text_y, col1)
+        c.drawString(xs[1] + 10, text_y, col2)
+
+    c.drawString(50, 595, 'A. 2021')
+    c.drawString(50, 575, 'B. 2022')
+    c.save()
+
+    doc = pdf.read_pdf(path, uuid4())
+    table_rows = [b for b in doc.blocks if b.kind == 'table_row']
+    assert [b.cells for b in table_rows] == [['Year', 'Value'], ['2021', '120'], ['2022', '138']]
+
+    parsed = parse_document(doc)
+    assert len(parsed.questions) == 1
+    stem_text = ''.join(r.text for r in parsed.questions[0].stem)
+    md_lines = [ln for ln in stem_text.splitlines() if ln.strip().startswith('|')]
+    assert md_lines == [
+        '| Year | Value |',
+        '| --- | --- |',
+        '| 2021 | 120 |',
+        '| 2022 | 138 |',
+    ]
+
+
+def test_baseline_underline_rect_detected_without_false_table_or_strikethrough(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+    from app.imports.answers import resolve_inline_answers
+    from app.imports.parser import parse_document
+
+    pdf = importlib.import_module('app.imports.readers.pdf')
+    path = tmp_path / 'baseline_underline_and_strike.pdf'
+    c = Canvas(str(path), pagesize=(600, 800))
+    c.setFillColorRGB(0, 0, 0)
+    c.setFont('Times-Roman', 13)
+    c.drawString(50, 740, '1. Which choice is correct?')
+
+    # Choice A: strikethrough rect across middle of glyphs -> must NOT become underline.
+    c.drawString(50, 710, 'A. Struck choice')
+    c.rect(50, 714.5, 95, 0.8, fill=1, stroke=0)
+
+    # Choice B: bold + 0.8pt filled underline rect right under baseline (higher than char['bottom'] - 2).
+    c.setFont('Times-Bold', 13)
+    c.drawString(50, 680, 'B. Correct choice')
+    c.rect(50, 678.5, 105, 0.8, fill=1, stroke=0)
+    c.save()
+
+    doc = pdf.read_pdf(path, uuid4())
+    assert not any(b.kind == 'table_row' for b in doc.blocks)
+
+    runs_a = [r for b in doc.blocks for r in b.runs if 'Struck' in r.text]
+    runs_b = [r for b in doc.blocks for r in b.runs if 'Correct' in r.text]
+    assert runs_a and not any(r.underline for r in runs_a)
+    assert runs_b and all(r.bold and r.underline for r in runs_b)
+
+    resolved = resolve_inline_answers(parse_document(doc))
+    q = resolved.questions[0]
+    assert q.correct_choice_id == q.choices[1].id
+
+    # Direct boundary check in _runs(): Times New Roman 13pt metrics (bottom=341.06, baseline=338.33).
+    char = {
+        'text': 'B', 'fontname': 'TimesNewRomanPS-BoldMT',
+        'x0': 50.0, 'x1': 59.0, 'top': 328.06, 'bottom': 341.06, 'size': 13.0,
+    }
+    near_baseline_ul = [{'x0': 49.0, 'x1': 65.0, 'top': 339.0, 'bottom': 339.8}]
+    strikethrough_edge = [{'x0': 49.0, 'x1': 65.0, 'top': 334.5, 'bottom': 335.3}]
+    assert pdf._runs([char], near_baseline_ul, [])[0].underline is True
+    assert pdf._runs([char], strikethrough_edge, [])[0].underline is False
+
+
+def test_raster_background_yellow_highlight_resolves_highlight_answer(tmp_path):
+    from PIL import ImageDraw
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen.canvas import Canvas
+    from app.imports.answers import resolve_inline_answers
+    from app.imports.parser import parse_document
+
+    pdf = importlib.import_module('app.imports.readers.pdf')
+    font = _ensure_unicode_font()
+
+    # Full-page raster background (JPEG) with a yellow highlight strip behind choice B.
+    page_w, page_h = 600, 800
+    bg = Image.new('RGB', (page_w, page_h), (255, 255, 255))
+    draw = ImageDraw.Draw(bg)
+    # ReportLab y=640 -> top-left y = 800 - 640 = 160; paint yellow highlight band around choice B.
+    draw.rectangle([45, 144, 340, 166], fill=(255, 255, 0))
+    bg_buf = BytesIO()
+    bg.save(bg_buf, format='JPEG', quality=85)
+    bg_buf.seek(0)
+
+    path = tmp_path / 'raster_bg_highlight.pdf'
+    c = Canvas(str(path), pagesize=(page_w, page_h))
+    c.drawImage(ImageReader(bg_buf), 0, 0, width=page_w, height=page_h)
+    c.setFont(font, 12)
+    c.setFillColorRGB(0.75, 0, 0)  # Dark red text on white must NOT trigger raster highlight.
+    c.drawString(50, 700, 'Câu 1: Phần mềm độc hại tiếng Anh là gì?')
+    c.setFillColorRGB(0, 0, 0)
+    c.drawString(50, 670, 'A. Antivirus')
+    c.drawString(50, 640, 'B. Malware (Phần mềm độc hại)')
+    c.drawString(50, 610, 'C. Operating System')
+    c.drawString(50, 580, 'D. Web Browser')
+    c.save()
+
+    doc = pdf.read_pdf(path, uuid4())
+    runs_stem = [r for b in doc.blocks for r in b.runs if 'Phần mềm độc hại tiếng Anh' in r.text]
+    runs_a = [r for b in doc.blocks for r in b.runs if 'Antivirus' in r.text]
+    runs_b = [r for b in doc.blocks for r in b.runs if 'Malware' in r.text]
+    runs_c = [r for b in doc.blocks for r in b.runs if 'Operating' in r.text]
+    assert runs_stem and not any(r.highlight for r in runs_stem)
+    assert runs_a and not any(r.highlight for r in runs_a)
+    assert runs_c and not any(r.highlight for r in runs_c)
+    assert runs_b and all(r.highlight == '#FFFF00' for r in runs_b)
+
+    resolved = resolve_inline_answers(parse_document(doc))
+    assert len(resolved.questions) == 1
+    q = resolved.questions[0]
+    assert q.correct_choice_id == q.choices[1].id
+    assert [e.code for e in q.answer_evidence] == ['highlight_answer']
+
+
+def test_running_edge_footer_with_chapter_range_is_filtered_without_fake_chapters(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+    from app.imports.parser import parse_document
+
+    pdf = importlib.import_module('app.imports.readers.pdf')
+    font = _ensure_unicode_font()
+    path = tmp_path / 'running_chapter_footer.pdf'
+    c = Canvas(str(path), pagesize=(600, 800))
+    footer = 'Bộ câu hỏi ôn tập Chương 1–5 • Không kèm đáp án'
+    running_hdr = 'Phần I: Ôn tập tổng hợp'
+    for page_idx in range(1, 5):
+        c.setFont(font, 11)
+        if page_idx == 1:
+            c.drawString(40, 740, 'CHƯƠNG 1: GIỚI THIỆU')
+        elif page_idx == 3:
+            c.drawString(40, 740, 'CHƯƠNG 2: RỦI RO')
+        if page_idx >= 2:
+            c.setFont(font, 9)
+            c.drawString(40, 775, running_hdr)
+        c.setFont(font, 11)
+        if page_idx == 2:
+            c.drawString(40, 750, 'Câu 2: Nội dung sát biên trên?')
+        else:
+            c.drawString(40, 620, f'Câu {page_idx}: Nội dung câu hỏi {page_idx}?')
+        c.drawString(40, 590, 'A. Một')
+        c.drawString(40, 560, 'B. Hai')
+        if page_idx == 1:
+            c.drawString(40, 75, 'Lời giải: Giải thích sát biên dưới.')
+        c.setFont(font, 9)
+        c.drawString(40, 40, footer)
+        c.showPage()
+    c.save()
+
+    doc = pdf.read_pdf(path, uuid4())
+    texts = [''.join(r.text for r in b.runs).strip() for b in doc.blocks]
+    assert footer not in texts
+    assert running_hdr not in texts
+    assert 'Câu 2: Nội dung sát biên trên?' in texts
+    assert 'Lời giải: Giải thích sát biên dưới.' in texts
+
+    parsed = parse_document(doc)
+    assert [ch.title for ch in parsed.chapters] == ['CHƯƠNG 1: GIỚI THIỆU', 'CHƯƠNG 2: RỦI RO']
+    assert len(parsed.questions) == 4

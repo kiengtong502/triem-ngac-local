@@ -575,3 +575,223 @@ def test_question_prefix_without_space_splits_cleanly():
     assert not _PROTECTED_LINE_PREFIX_RE.match('Chương3: Nội dung')
     assert _PROTECTED_EDGE_RE.match('Chương 3: Nội dung')
     assert _PROTECTED_LINE_PREFIX_RE.match('Chương 3: Nội dung')
+
+
+def _table_block(doc_id, order, cells, runs=None):
+    return SourceBlock(
+        id=f'b{order}',
+        order=order,
+        kind='table_row',
+        cells=cells,
+        runs=runs if runs is not None else [TextRun(text='\t'.join(cells))],
+        source=SourceRef(document_id=doc_id, block_ids=[f'b{order}'], page=1),
+    )
+
+
+def _para_block(doc_id, order, text, *, bold=False, italic=False):
+    return SourceBlock(
+        id=f'b{order}',
+        order=order,
+        kind='paragraph',
+        runs=[TextRun(text=text, bold=bold, italic=italic)],
+        source=SourceRef(document_id=doc_id, block_ids=[f'b{order}'], page=1),
+    )
+
+
+def test_stem_and_explanation_tables_render_as_markdown_tables():
+    doc_id = uuid4()
+    blocks = [
+        _para_block(doc_id, 0, 'Câu 1. Quan sát bảng số liệu sau:', bold=True),
+        _table_block(doc_id, 1, ['Hướng dẫn', 'Biểu thức']),
+        _table_block(doc_id, 2, ['A', 'a | b', 'Dòng 1\nDòng 2', '100']),
+        _table_block(doc_id, 3, ['B', 'c', '']),
+        _para_block(doc_id, 4, 'Nhận xét nào đúng?', italic=True),
+        _para_block(doc_id, 5, 'A. Nhận xét 1'),
+        _para_block(doc_id, 6, 'B. Nhận xét 2'),
+        _para_block(doc_id, 7, 'Lời giải: Đối chiếu bảng kết quả:'),
+        _table_block(doc_id, 8, ['Bước', 'Công thức', 'Kết quả']),
+        _table_block(doc_id, 9, ['1', '|x| = 2', 'x = 2\nhoặc x = -2']),
+    ]
+    doc = ExtractedDocument(document_id=doc_id, suggested_title='Tables', warnings=[], blocks=blocks)
+    result = importlib.import_module('app.imports.parser').parse_document(doc)
+    assert len(result.questions) == 1
+    q = result.questions[0]
+    assert text_of(q.stem) == (
+        'Quan sát bảng số liệu sau:\n'
+        '| Hướng dẫn | Biểu thức |  |  |\n'
+        '| --- | --- | --- | --- |\n'
+        '| A | a \\| b | Dòng 1 Dòng 2 | 100 |\n'
+        '| B | c |  |  |\n'
+        'Nhận xét nào đúng?'
+    )
+    assert any(r.bold and 'Quan sát bảng số liệu sau:' in r.text for r in q.stem)
+    assert any(r.italic and 'Nhận xét nào đúng?' in r.text for r in q.stem)
+    assert [text_of(c.content) for c in q.choices] == ['Nhận xét 1', 'Nhận xét 2']
+    assert text_of(q.explanation) == (
+        'Đối chiếu bảng kết quả:\n'
+        '| Bước | Công thức | Kết quả |\n'
+        '| --- | --- | --- |\n'
+        '| 1 | \\|x\\| = 2 | x = 2 hoặc x = -2 |'
+    )
+
+
+def test_choice_data_table_stays_in_choice_and_does_not_trigger_bare_choice():
+    doc_id = uuid4()
+    blocks = [
+        _para_block(doc_id, 0, 'Câu 1. Chọn phương án có bảng đúng:'),
+        _para_block(doc_id, 1, 'A. Bảng 1'),
+        _para_block(doc_id, 2, 'B. Bảng 2'),
+        _para_block(doc_id, 3, 'C. Xem bảng sau:'),
+        _table_block(doc_id, 4, ['Ký hiệu', 'Giá trị']),
+        _table_block(doc_id, 5, ['D', '10']),
+        _para_block(doc_id, 6, 'Ghi chú cuối bảng'),
+        _para_block(doc_id, 7, 'D. Không có bảng nào đúng'),
+    ]
+    doc = ExtractedDocument(document_id=doc_id, suggested_title='ChoiceTable', warnings=[], blocks=blocks)
+    result = importlib.import_module('app.imports.parser').parse_document(doc)
+    assert len(result.questions) == 1
+    q = result.questions[0]
+    assert [len(q.choices)] == [4]
+    assert text_of(q.choices[2].content) == (
+        'Xem bảng sau:\n'
+        '| Ký hiệu | Giá trị |\n'
+        '| --- | --- |\n'
+        '| D | 10 |\n'
+        'Ghi chú cuối bảng'
+    )
+    assert text_of(q.choices[3].content) == 'Không có bảng nào đúng'
+
+
+def test_choice_layout_table_and_answer_table_are_not_converted_to_markdown_table():
+    doc_id = uuid4()
+    blocks = [
+        _para_block(doc_id, 0, 'Câu 1. Chọn đáp án đúng?'),
+        _table_block(doc_id, 1, ['A. Một', 'C. Ba']),
+        _table_block(doc_id, 2, ['B. Hai', 'D. Bốn']),
+        _table_block(doc_id, 3, ['Câu', 'Đáp án đúng']),
+        _table_block(doc_id, 4, ['1', 'C']),
+    ]
+    doc = ExtractedDocument(document_id=doc_id, suggested_title='ChoiceAndAnswerTables', warnings=[], blocks=blocks)
+    result = importlib.import_module('app.imports.parser').parse_document(doc)
+    assert len(result.questions) == 1
+    q = result.questions[0]
+    assert text_of(q.stem) == 'Chọn đáp án đúng?'
+    assert [text_of(c.content).strip() for c in q.choices] == ['Một', 'Hai', 'Ba', 'Bốn']
+    assert [(e.source_number, e.choice_label) for e in result.answer_entries] == [('1', 'C')]
+
+
+def test_question_parenthetical_level_label_requires_prefix():
+    from app.imports.parser import QUESTION
+    from app.imports.readers.pdf import _PROTECTED_EDGE_RE, _PROTECTED_LINE_PREFIX_RE
+
+    result = parse_lines([
+        'Câu 1 (Nhận biết): Thủ đô của Việt Nam là gì?',
+        'A. Hà Nội',
+        'B. Đà Nẵng',
+        'Câu 3 (Thông hiểu): Sự kiện nào diễn ra năm 1945?',
+        '1945 (năm độc lập). Cách mạng tháng Tám thành công.',
+        'A. Đúng',
+        'B. Sai',
+        'Câu 10 (Vận dụng): Tính giá trị biểu thức sau:',
+        'A. 1',
+        'B. 2',
+        'Câu 5 (0.25 điểm): Chọn đáp án đúng.',
+        'A. Phương án A',
+        'B. Phương án B',
+        'Bài 2 (Vận dụng cao). Xác định kết quả cuối cùng:',
+        'A. Kết quả 1',
+        'B. Kết quả 2',
+    ])
+    assert [q.source_number for q in result.questions] == ['1', '3', '10', '5', '2']
+    assert text_of(result.questions[0].stem) == 'Thủ đô của Việt Nam là gì?'
+    assert text_of(result.questions[1].stem) == (
+        'Sự kiện nào diễn ra năm 1945?\n'
+        '1945 (năm độc lập). Cách mạng tháng Tám thành công.'
+    )
+    assert text_of(result.questions[2].stem) == 'Tính giá trị biểu thức sau:'
+    assert text_of(result.questions[3].stem) == 'Chọn đáp án đúng.'
+    assert text_of(result.questions[4].stem) == 'Xác định kết quả cuối cùng:'
+    assert QUESTION.match('1945 (năm độc lập).') is None
+    for sample in ('Câu 1 (Nhận biết): Nội dung', 'Câu 5 (0.25 điểm): Nội dung', 'Bài 2 (Vận dụng cao). Nội dung'):
+        assert _PROTECTED_EDGE_RE.match(sample)
+        assert _PROTECTED_LINE_PREFIX_RE.match(sample)
+    assert not _PROTECTED_EDGE_RE.match('1945 (năm độc lập).')
+    assert not _PROTECTED_LINE_PREFIX_RE.match('1945 (năm độc lập).')
+
+
+def test_studocu_chapter_prefix_headings_and_ignore_prose_mentions():
+    from app.imports.parser import CHAPTER
+    from app.imports.readers.pdf import _PROTECTED_EDGE_RE
+
+    prose = 'Tuyệt vời! Dựa trên đề cương Chương 2 bạn cung cấp, đây là bộ 30 câu hỏi trắc nghiệm.'
+    assert CHAPTER.match(prose) is None
+    assert _PROTECTED_EDGE_RE.match('BỘ CÂU HỎI ÔN TẬP CHƯƠNG 1: BẢO MẬT MÁY TÍNH')
+
+    result = parse_lines([
+        'BỘ CÂU HỎI ÔN TẬP CHƯƠNG 1: BẢO MẬT MÁY TÍNH',
+        'Câu 1 (Nhận biết): Nội dung chương 1?',
+        'A. Một',
+        'B. Hai',
+        prose,
+        'BỘ CÂU HỎI TRẮC NGHIỆM CHƯƠNG 2: QUẢN LÝ RỦI RO',
+        'Câu 1 (Thông hiểu): Nội dung chương 2?',
+        'A. Ba',
+        'B. Bốn',
+        'BỘ CÂU HỎI CHƯƠNG 3: XÁC THỰC',
+        'Câu 1 (Vận dụng): Nội dung chương 3?',
+        'A. Năm',
+        'B. Sáu',
+    ])
+    assert [c.title for c in result.chapters] == [
+        'BỘ CÂU HỎI ÔN TẬP CHƯƠNG 1: BẢO MẬT MÁY TÍNH',
+        'BỘ CÂU HỎI TRẮC NGHIỆM CHƯƠNG 2: QUẢN LÝ RỦI RO',
+        'BỘ CÂU HỎI CHƯƠNG 3: XÁC THỰC',
+    ]
+    assert [q.chapter_id for q in result.questions] == [c.id for c in result.chapters]
+
+
+def test_chapter_range_lines_are_not_parsed_as_single_chapters():
+    from app.imports.parser import CHAPTER
+
+    for range_line in (
+        'Bộ câu hỏi ôn tập Chương 1–5 • Không kèm đáp án',
+        'Chương 1–5',
+        'Chương 1-5',
+        'Chương 1 - 5',
+        'Chương 1 đến Chương 5',
+        'Chương 1 đến 5',
+        'Chương 1 tới Chương 5',
+        'Chương I–V',
+        'Chương I đến Chương V',
+        'Phần 1–3: Tổng ôn',
+    ):
+        assert CHAPTER.match(range_line) is None, f'Expected range line rejected: {range_line}'
+
+    for single_line in (
+        'Chương 1: Giới thiệu về bảo mật',
+        'Chương 1 - Giới thiệu',
+        'Chương 1 - Vi xử lý cơ bản',
+        'BỘ CÂU HỎI ÔN TẬP CHƯƠNG 2: QUẢN LÝ RỦI RO',
+        'Phần II. Tô sáng',
+    ):
+        assert CHAPTER.match(single_line) is not None, f'Expected single chapter matched: {single_line}'
+
+    result = parse_lines([
+        'Bộ câu hỏi ôn tập Chương 1–5 • Không kèm đáp án',
+        'Chương 1: Giới thiệu',
+        'Câu 1: Nội dung 1?',
+        'A. Một',
+        'B. Hai',
+        'Chương 1-5',
+        'Chương 1 đến Chương 5',
+        'BỘ CÂU HỎI ÔN TẬP CHƯƠNG 2: QUẢN LÝ RỦI RO',
+        'Câu 1: Nội dung 2?',
+        'A. Ba',
+        'B. Bốn',
+    ])
+    assert [c.title for c in result.chapters] == [
+        'Chương 1: Giới thiệu',
+        'BỘ CÂU HỎI ÔN TẬP CHƯƠNG 2: QUẢN LÝ RỦI RO',
+    ]
+    assert len(result.questions) == 2
+    assert [q.chapter_id for q in result.questions] == [c.id for c in result.chapters]

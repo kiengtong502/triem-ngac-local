@@ -71,3 +71,68 @@ def test_markdown_italic_and_bold_italic(tmp_path):
         ('đậm nghiêng', True, True),
         ('.', False, False),
     ]
+
+
+def test_markdown_tables_in_stem_explanation_and_answer_table(tmp_path):
+    from app.imports.parser import parse_document
+
+    path = tmp_path / 'tables.md'
+    path.write_text(
+        'Câu 1. Dựa vào bảng sau:\n\n'
+        '| **Năm** | *Sự kiện* | Ghi chú |\n'
+        '| --- | --- | --- |\n'
+        '| 1930 | Thành lập Đảng | a \\| b |\n'
+        '| 1945 | Cách mạng tháng Tám |  |\n\n'
+        'Sự kiện nào diễn ra năm 1945?\n\n'
+        '| A. Thành lập Đảng | B. Cách mạng tháng Tám |\n'
+        '| --- | --- |\n'
+        '| C. Kháng chiến | D. Đổi mới |\n\n'
+        'Lời giải: Xem bảng tổng hợp:\n\n'
+        '| Mốc | Kết luận |\n'
+        '| --- | --- |\n'
+        '| 1945 | Chọn B |\n\n'
+        '| Câu | Đáp án |\n'
+        '| --- | --- |\n'
+        '| 1 | B |\n',
+        encoding='utf-8',
+    )
+    extracted = read_plaintext(path, uuid4(), 'md')
+    table_blocks = [b for b in extracted.blocks if b.kind == 'table_row']
+    assert [b.cells for b in table_blocks] == [
+        ['Năm', 'Sự kiện', 'Ghi chú'],
+        ['1930', 'Thành lập Đảng', 'a | b'],
+        ['1945', 'Cách mạng tháng Tám', ''],
+        ['A. Thành lập Đảng', 'B. Cách mạng tháng Tám'],
+        ['C. Kháng chiến', 'D. Đổi mới'],
+        ['Mốc', 'Kết luận'],
+        ['1945', 'Chọn B'],
+        ['Câu', 'Đáp án'],
+        ['1', 'B'],
+    ]
+
+    parsed = parse_document(extracted)
+    assert len(parsed.questions) == 1
+    q = parsed.questions[0]
+    assert ''.join(r.text for r in q.stem) == (
+        'Dựa vào bảng sau:\n'
+        '| Năm | Sự kiện | Ghi chú |\n'
+        '| --- | --- | --- |\n'
+        '| 1930 | Thành lập Đảng | a \\| b |\n'
+        '| 1945 | Cách mạng tháng Tám |  |\n'
+        'Sự kiện nào diễn ra năm 1945?'
+    )
+    assert any(r.bold and r.text == 'Năm' for r in q.stem)
+    assert any(r.italic and r.text == 'Sự kiện' for r in q.stem)
+    assert [''.join(r.text for r in c.content).strip() for c in q.choices] == [
+        'Thành lập Đảng',
+        'Cách mạng tháng Tám',
+        'Kháng chiến',
+        'Đổi mới',
+    ]
+    assert ''.join(r.text for r in q.explanation) == (
+        'Xem bảng tổng hợp:\n'
+        '| Mốc | Kết luận |\n'
+        '| --- | --- |\n'
+        '| 1945 | Chọn B |'
+    )
+    assert [(e.source_number, e.choice_label) for e in parsed.answer_entries] == [('1', 'B')]

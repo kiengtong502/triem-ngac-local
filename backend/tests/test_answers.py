@@ -135,3 +135,77 @@ def test_punctuation_is_not_answer_evidence(text, style, code):
     assert [e.code for e in q.answer_evidence] == [code]
     assert not any(i.code == 'answer_conflict' for i in q.issues)
     assert q.choices[1].content == parsed.questions[0].choices[1].content
+
+
+def test_bold_only_full_choice_resolves_as_bold_answer():
+    parsed = parsed_question([
+        [TextRun(text='A. Phần mềm diệt virus')],
+        [TextRun(text='B. Phần mềm độc hại (Malware)', bold=True)],
+        [TextRun(text='C. Hệ điều hành')],
+        [TextRun(text='D. Trình duyệt web')],
+    ])
+    resolved = resolve(parsed)
+    q = resolved.questions[0]
+    assert q.correct_choice_id == q.choices[1].id
+    assert [e.code for e in q.answer_evidence] == ['bold_answer']
+    assert not q.issues
+    assert resolve(resolved) == resolved
+
+    # Non-bold choice prefix with bold short body still computes ratio over the body.
+    short = parsed_question([
+        [TextRun(text='A. '), TextRun(text='5', bold=True)],
+        [TextRun(text='B. 6')],
+    ])
+    q_short = resolve(short).questions[0]
+    assert q_short.correct_choice_id == q_short.choices[0].id
+    assert [e.code for e in q_short.answer_evidence] == ['bold_answer']
+
+
+def test_bold_only_conflict_uniform_and_partial_emphasis():
+    # Two fully bold choices out of three -> answer_conflict
+    conflict = resolve(parsed_question([
+        [TextRun(text='A. Một', bold=True)],
+        [TextRun(text='B. Hai', bold=True)],
+        [TextRun(text='C. Ba')],
+    ])).questions[0]
+    assert conflict.correct_choice_id is None
+    assert 'answer_conflict' in {i.code for i in conflict.issues}
+    assert [e.code for e in conflict.answer_evidence] == ['bold_answer', 'bold_answer']
+
+    # All choices fully bold -> ignored (missing_answer)
+    uniform = resolve(parsed_question([
+        [TextRun(text='A. Một', bold=True)],
+        [TextRun(text='B. Hai', bold=True)],
+        [TextRun(text='C. Ba', bold=True)],
+    ])).questions[0]
+    assert uniform.correct_choice_id is None
+    assert [i.code for i in uniform.issues] == ['missing_answer']
+    assert not uniform.answer_evidence
+
+    # Emphasis on 1-2 words (< 80%) or bold label only -> does not trigger bold_answer
+    emphasis = resolve(parsed_question([
+        [TextRun(text='A. '), TextRun(text='KHÔNG', bold=True), TextRun(text=' phải là thuật toán mã hóa đối xứng')],
+        [TextRun(text='B. ', bold=True), TextRun(text='Là thuật toán mã hóa đối xứng')],
+        [TextRun(text='C. Phương án khác')],
+    ])).questions[0]
+    assert emphasis.correct_choice_id is None
+    assert [i.code for i in emphasis.issues] == ['missing_answer']
+    assert not emphasis.answer_evidence
+
+
+@pytest.mark.parametrize('stronger_style,expected_code,stem', [
+    ({'bold': True, 'underline': True}, 'bold_underline_answer', 'Hỏi'),
+    ({'color': '#FF0000'}, 'color_answer', 'Hỏi'),
+    ({'highlight': '#FFFF00'}, 'highlight_answer', 'Hỏi'),
+    ({}, 'explicit_answer', 'Hỏi\nĐáp án: A'),
+])
+def test_stronger_signals_take_precedence_over_bold_answer(stronger_style, expected_code, stem):
+    parsed = parsed_question([
+        [TextRun(text='A. Đáp án đúng', **stronger_style)],
+        [TextRun(text='B. Đáp án chỉ in đậm', bold=True)],
+        [TextRun(text='C. Phương án khác')],
+    ], stem=stem)
+    q = resolve(parsed).questions[0]
+    assert q.correct_choice_id == q.choices[0].id
+    assert [e.code for e in q.answer_evidence] == [expected_code]
+    assert not q.issues
