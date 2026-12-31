@@ -405,7 +405,9 @@ function QuestionEditorSession({
     Boolean(draft.issues?.some((i) => i.code === 'format_review')) ||
     Object.keys(draft.choice_format_decisions ?? {}).length > 0;
 
-  const effectiveNumber = draft.bank_position ?? displayNumber;
+  const effectiveNumber =
+    draft.source_number?.trim() ||
+    (displayNumber != null && displayNumber !== '' ? displayNumber : draft.bank_position);
   const stemCanonical = runsToPlainText(draft.stem);
   const { displayText: stemDisplayText } = toDisplayInlineTokens(
     stemCanonical,

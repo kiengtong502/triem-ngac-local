@@ -67,3 +67,101 @@ test('renders italic, bold + italic, and does not coalesce italic with normal ru
   expect(spans[3].textContent).toBe(' End');
   expect(spans[3].style.fontStyle).toBe('');
 });
+
+test('renders markdown table with surrounding text, alignments, and escaped pipes', () => {
+  const md = [
+    'Cho bảng số liệu sau:',
+    '| Năm | Giá trị | Ghi chú |',
+    '| :--- | :---: | ---: |',
+    '| 2020 | 10 | A \\| B |',
+    '| 2021 | 20 | C |',
+    'Tính tổng giá trị.',
+  ].join('\n');
+  const { container } = render(<TextRuns runs={[{ text: md, bold: false, underline: false }]} />);
+
+  const wrap = container.querySelector('.q-table-wrap');
+  expect(wrap).not.toBeNull();
+  const table = wrap!.querySelector('table.q-table');
+  expect(table).not.toBeNull();
+
+  const headers = Array.from(table!.querySelectorAll<HTMLTableCellElement>('thead th'));
+  expect(headers.map((th) => th.textContent)).toEqual(['Năm', 'Giá trị', 'Ghi chú']);
+  expect(headers[0].style.textAlign).toBe('left');
+  expect(headers[1].style.textAlign).toBe('center');
+  expect(headers[2].style.textAlign).toBe('right');
+
+  const bodyRows = Array.from(table!.querySelectorAll('tbody tr'));
+  expect(bodyRows).toHaveLength(2);
+  expect(Array.from(bodyRows[0].querySelectorAll('td')).map((td) => td.textContent)).toEqual([
+    '2020',
+    '10',
+    'A | B',
+  ]);
+  expect(Array.from(bodyRows[1].querySelectorAll('td')).map((td) => td.textContent)).toEqual([
+    '2021',
+    '20',
+    'C',
+  ]);
+
+  expect(container.textContent).toContain('Cho bảng số liệu sau:');
+  expect(container.textContent).toContain('Tính tổng giá trị.');
+});
+
+test('preserves inline formatting, math, and inline images inside markdown table cells', () => {
+  const assetId = 'asset-1';
+  const { container } = render(
+    <TextRuns
+      runs={[
+        { text: '| ', bold: false, underline: false },
+        { text: 'Năm', bold: true, underline: false },
+        { text: ' | ', bold: false, underline: false },
+        { text: 'Biểu thức', bold: false, italic: true, underline: true, color: '#DC2626' },
+        { text: ' | Ảnh |\n| --- | --- | --- |\n| ', bold: false, underline: false },
+        { text: '2025', bold: false, underline: false, highlight: '#FFFF00' },
+        { text: ' | $x^2 + 1$ | [[img:asset-1]] |', bold: false, underline: false },
+      ]}
+      images={[
+        {
+          asset_id: assetId,
+          width: 120,
+          height: 80,
+          mime_type: 'image/png',
+          alt: 'Sơ đồ',
+        } as Parameters<typeof TextRuns>[0]['images'] extends Array<infer T> | null | undefined
+          ? T
+          : never,
+      ]}
+      imageUrl={(id) => `/img/${id}.png`}
+    />,
+  );
+
+  const ths = container.querySelectorAll('thead th');
+  expect(ths).toHaveLength(3);
+  const boldSpan = ths[0].querySelector('span')!;
+  expect(boldSpan.textContent).toBe('Năm');
+  expect(boldSpan.style.fontWeight).toBe('600');
+
+  const styledSpan = ths[1].querySelector('span')!;
+  expect(styledSpan.textContent).toBe('Biểu thức');
+  expect(styledSpan.style.fontStyle).toBe('italic');
+  expect(styledSpan.style.textDecoration).toBe('underline');
+  expect(styledSpan.style.color).not.toBe('');
+
+  const tds = container.querySelectorAll('tbody td');
+  expect(tds).toHaveLength(3);
+  const highlightSpan = tds[0].querySelector('span')!;
+  expect(highlightSpan.textContent).toBe('2025');
+  expect(highlightSpan.style.backgroundColor).not.toBe('');
+  expect(tds[1].querySelector('.math-inline .katex')).not.toBeNull();
+  const img = tds[2].querySelector('img');
+  expect(img).not.toBeNull();
+  expect(img!.getAttribute('src')).toBe('/img/asset-1.png');
+});
+
+test('does not turn ordinary pipe text into a table', () => {
+  const { container } = render(
+    <TextRuns runs={[{ text: 'Tính giá trị của |x| = 5', bold: false, underline: false }]} />,
+  );
+  expect(container.querySelector('table')).toBeNull();
+  expect(container.textContent).toBe('Tính giá trị của |x| = 5');
+});

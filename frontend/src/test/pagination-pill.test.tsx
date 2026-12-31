@@ -346,4 +346,138 @@ describe('useHorizontalPaginationPill slot motion', () => {
     expect(animateCalls[0].label).toBe('seg-pill');
     expect(animateCalls[0].keyframes[0]).toEqual({ transform: 'translateX(-84px) scaleX(0.8)' });
   });
+
+  it('uses getBoundingClientRect when nav shifts horizontally (e.g. right-aligned bar resizing)', () => {
+    function RightAlignedHarness({
+      page,
+      slots,
+      navLeft,
+    }: {
+      page: number;
+      slots: Array<number | '…'>;
+      navLeft: number;
+    }) {
+      const navRef = useRef<HTMLElement>(null);
+      useHorizontalPaginationPill(navRef, page, false);
+      const { widths, lefts } = computeSlotLayout(slots);
+
+      const setMetric = (el: HTMLElement | null, offsetLeft: number, width: number) => {
+        if (!el) return;
+        // offsetLeft stays constant relative to <nav>, while viewport rect.left shifts with navLeft.
+        Object.defineProperty(el, 'offsetLeft', { configurable: true, value: offsetLeft });
+        Object.defineProperty(el, 'offsetWidth', { configurable: true, value: width });
+        Object.defineProperty(el, 'getBoundingClientRect', {
+          configurable: true,
+          value: () => ({
+            left: navLeft + offsetLeft,
+            right: navLeft + offsetLeft + width,
+            top: 0,
+            bottom: 40,
+            width,
+            height: 40,
+            x: navLeft + offsetLeft,
+            y: 0,
+            toJSON: () => ({}),
+          }),
+        });
+      };
+
+      return (
+        <nav ref={navRef} className="pagination" aria-label="Phân trang căn phải">
+          <button
+            type="button"
+            aria-label="Trang trước"
+            ref={(el) => setMetric(el, lefts[0], widths[0])}
+          >
+            &lt;
+          </button>
+          {slots.map((slot, idx) =>
+            slot === '…' ? (
+              <span
+                key={`dots-${idx}`}
+                className="dots"
+                aria-hidden="true"
+                ref={(el) => setMetric(el, lefts[idx + 1], widths[idx + 1])}
+              >
+                …
+              </span>
+            ) : (
+              <button
+                key={slot}
+                type="button"
+                aria-current={slot === page ? 'page' : undefined}
+                aria-label={`Trang ${slot}`}
+                ref={(el) => setMetric(el, lefts[idx + 1], widths[idx + 1])}
+              >
+                {slot === page && <span className="pagination-active-bg" aria-hidden="true" />}
+                <span className="pagination-label">{slot}</span>
+              </button>
+            ),
+          )}
+          <button
+            type="button"
+            aria-label="Trang sau"
+            ref={(el) => setMetric(el, lefts[lefts.length - 1], widths[widths.length - 1])}
+          >
+            &gt;
+          </button>
+        </nav>
+      );
+    }
+
+    // Page 1: right-aligned nav starts at x=240 (< 1 2 … 21 >)
+    const { rerender } = render(
+      <RightAlignedHarness page={1} slots={[1, 2, '…', 21]} navLeft={240} />,
+    );
+    expect(animateCalls).toHaveLength(0);
+
+    // Page 2: slot 3 inserted -> right-aligned nav widens by 44px so navLeft shifts to 196
+    // <, 1, 2 all keep identical offsetLeft inside <nav>, yet shift left by 44px in viewport space.
+    rerender(<RightAlignedHarness page={2} slots={[1, 2, 3, '…', 21]} navLeft={196} />);
+
+    expect(animateCalls.find((c) => c.label === 'Trang trước')?.keyframes[0]).toEqual({
+      transform: 'translateX(44px)',
+    });
+    expect(animateCalls.find((c) => c.label === 'Trang 1')?.keyframes[0]).toEqual({
+      transform: 'translateX(44px)',
+    });
+    expect(animateCalls.find((c) => c.label === 'Trang 2')?.keyframes[0]).toEqual({
+      transform: 'translateX(44px)',
+    });
+    // Right-side slots stay anchored in viewport space (no shift)
+    expect(animateCalls.find((c) => c.label === 'Trang 21')).toBeUndefined();
+    expect(animateCalls.find((c) => c.label === 'Trang sau')).toBeUndefined();
+    // Pill compensates activeButtonFlipDx=+44: (284 - 284) - 44 = -44
+    expect(animateCalls.find((c) => c.label === 'pill')?.keyframes[0]).toEqual({
+      transform: 'translateX(-44px) scaleX(1)',
+    });
+  });
+
+  it('falls back to offsetLeft and offsetWidth when getBoundingClientRect width is 0', () => {
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = () =>
+      ({
+        left: 999,
+        right: 999,
+        top: 0,
+        bottom: 0,
+        width: 0,
+        height: 0,
+        x: 999,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    try {
+      const { rerender } = render(<PaginationHarness page={1} slots={[1, 2, '…', 21]} />);
+      rerender(<PaginationHarness page={2} slots={[1, 2, 3, '…', 21]} />);
+      expect(animateCalls.find((c) => c.label === 'Trang 21')?.keyframes[0]).toEqual({
+        transform: 'translateX(-44px)',
+      });
+      expect(animateCalls.find((c) => c.label === 'pill')?.keyframes[0]).toEqual({
+        transform: 'translateX(-44px) scaleX(1)',
+      });
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = originalRect;
+    }
+  });
 });

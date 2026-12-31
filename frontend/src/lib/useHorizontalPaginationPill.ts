@@ -15,6 +15,14 @@ const DEFAULT_ACTIVE_SELECTOR = "button[aria-current='page']";
 const DEFAULT_PILL_SELECTOR = '.pagination-active-bg';
 const SLIDE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
+function measureRect(el: HTMLElement): PillRect {
+  const rect = el.getBoundingClientRect();
+  if (rect.width > 0) {
+    return { left: rect.left, width: rect.width };
+  }
+  return { left: el.offsetLeft, width: el.offsetWidth };
+}
+
 function measurePaginationSlots(nav: HTMLElement, activeBtn: HTMLElement) {
   const children = Array.from(nav.children).filter(
     (child): child is HTMLElement => child instanceof HTMLElement,
@@ -39,11 +47,15 @@ function measurePaginationSlots(nav: HTMLElement, activeBtn: HTMLElement) {
       }
     }
     if (!key) return;
-    slots.set(key, { left: el.offsetLeft, width: el.offsetWidth });
+    slots.set(key, measureRect(el));
     elements.set(key, el);
   });
 
   return { slots, elements };
+}
+
+function cancelAnimations(el: HTMLElement | null | undefined) {
+  el?.getAnimations?.().forEach((animation) => animation.cancel());
 }
 
 export function useHorizontalPaginationPill(
@@ -69,15 +81,24 @@ export function useHorizontalPaginationPill(
       return;
     }
 
-    const left = activeBtn.offsetLeft;
-    const width = activeBtn.offsetWidth;
     const pill = activeBtn.querySelector<HTMLElement>(pillSelector);
     const prev = prevRef.current;
     const prevSlots = prevSlotsRef.current;
     const prevKey = prevKeyRef.current;
-
-    const measured = animateSlots ? measurePaginationSlots(nav, activeBtn) : null;
     const keyChanged = prevKey !== null && prevKey !== activeKey;
+
+    // Cancel any in-flight animations before reading viewport rects so FLIP measures resting layout.
+    if (keyChanged && !prefersReduced) {
+      if (animateSlots) {
+        Array.from(nav.children).forEach((child) => {
+          if (child instanceof HTMLElement) cancelAnimations(child);
+        });
+      }
+      cancelAnimations(pill);
+    }
+
+    const { left, width } = measureRect(activeBtn);
+    const measured = animateSlots ? measurePaginationSlots(nav, activeBtn) : null;
     const nextNum = Number(activeKey);
     const prevNum = prevKey !== null ? Number(prevKey) : NaN;
     const dir =
@@ -90,7 +111,6 @@ export function useHorizontalPaginationPill(
         const el = measured.elements.get(slotKey);
         if (!el || typeof el.animate !== 'function') return;
         const prevRect = prevSlots.get(slotKey);
-        el.getAnimations?.().forEach((animation) => animation.cancel());
 
         if (prevRect) {
           const slotDx = prevRect.left - rect.left;
@@ -126,7 +146,6 @@ export function useHorizontalPaginationPill(
     if (prev && pill && !prefersReduced && typeof pill.animate === 'function') {
       const dx = prev.left - left - activeButtonFlipDx;
       const scaleX = prev.width / Math.max(1, width);
-      pill.getAnimations?.().forEach((animation) => animation.cancel());
       if (Math.abs(dx) > 0.5 || Math.abs(scaleX - 1) > 0.01) {
         try {
           pill.animate(
@@ -152,7 +171,7 @@ export function useHorizontalPaginationPill(
     const nav = navRef.current;
     const activeBtn = nav?.querySelector<HTMLElement>(activeSelector);
     if (nav && activeBtn) {
-      prevRef.current = { left: activeBtn.offsetLeft, width: activeBtn.offsetWidth };
+      prevRef.current = measureRect(activeBtn);
       prevKeyRef.current = activeKey;
       if (animateSlots) {
         prevSlotsRef.current = measurePaginationSlots(nav, activeBtn).slots;

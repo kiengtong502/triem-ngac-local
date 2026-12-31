@@ -94,7 +94,7 @@ test('opening_and_closing_tray_preserves_actual_dirty_editor_node', async () => 
     url.includes('/questions?') ? { items: [q], total: 1 } : url.includes('/preview') ? { ...q, issues: [] } : bank)));
   vi.stubGlobal('fetch', fetcher);
   render(<MemoryRouter><ReviewWorkspace bankId="bank" /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Sửa Câu 1' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Sửa Câu 7' }));
   const drawer = screen.getByRole('dialog');
   const editor = await within(drawer).findByLabelText('Nội dung câu hỏi');
   fireEvent.change(editor, { target: { value: 'Unsaved content' } });

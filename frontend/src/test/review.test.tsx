@@ -1029,4 +1029,138 @@ describe('ReviewWorkspace & QuestionEditor', () => {
     expect(await screen.findByLabelText('Lời giải')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Quay lại đề thi' })).not.toBeInTheDocument();
   });
+
+  test('ưu tiên source_number, fallback bank_position, hiện nhãn chương khi xem tất cả chương và tìm kiếm theo cả hai số', async () => {
+    const q1: QuestionDraft = {
+      ...makeQuestion(),
+      id: 'q-ch1-1',
+      chapter_id: CHAPTER_1,
+      source_number: '1',
+      bank_position: 1,
+      stem: [{ text: 'Câu đầu chương giới hạn', bold: false, underline: false }],
+    };
+    const q2: QuestionDraft = {
+      ...makeQuestion(),
+      id: 'q-ch2-1',
+      chapter_id: CHAPTER_2,
+      source_number: '1',
+      bank_position: 2,
+      stem: [{ text: 'Câu đầu chương đạo hàm', bold: false, underline: false }],
+    };
+    const q3: QuestionDraft = {
+      ...makeQuestion(),
+      id: 'q-ch2-manual',
+      chapter_id: CHAPTER_2,
+      source_number: '   ',
+      bank_position: 3,
+      stem: [{ text: 'Câu tạo thủ công không có số gốc', bold: false, underline: false }],
+    };
+    const bank: BankDetail = {
+      ...makeBank(),
+      question_count: 3,
+    };
+    const allItems = [q1, q2, q3];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+          return new Response(JSON.stringify(bank), { status: 200 });
+        }
+        if (url.pathname.endsWith(`/api/v1/banks/${BANK_ID}/questions`)) {
+          const ch = url.searchParams.get('chapter_id');
+          const filtered = ch ? allItems.filter((item) => item.chapter_id === ch) : allItems;
+          return new Response(JSON.stringify({ items: filtered, total: filtered.length }), {
+            status: 200,
+          });
+        }
+        if (url.pathname.endsWith('/preview')) {
+          return new Response(JSON.stringify(makeCleanPreview()), { status: 200 });
+        }
+        if (url.pathname.endsWith('/position')) {
+          return Response.json({ index: 1, total: 3, previous_id: q1.id, next_id: q3.id });
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}`]}>
+        <Routes>
+          <Route path="/banks/:bankId" element={<ReviewWorkspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const card1 = (await screen.findByText('Câu đầu chương giới hạn')).closest('article')!;
+    const card2 = screen.getByText('Câu đầu chương đạo hàm').closest('article')!;
+    const card3 = screen.getByText('Câu tạo thủ công không có số gốc').closest('article')!;
+
+    // Q1: source_number === bank_position -> vẫn hiện nhãn chương đồng đều ở view Tất cả chương
+    expect(within(card1).getByText('Câu 1')).toBeInTheDocument();
+    const ch1Badge = card1.querySelector('.q-num-chapter');
+    expect(ch1Badge).not.toBeNull();
+    expect(ch1Badge).toHaveTextContent('Chương 1: Giới hạn');
+    expect(ch1Badge).toHaveAttribute('title', 'Chương 1: Giới hạn');
+
+    // Q2: source_number '1' !== bank_position 2 trong view Tất cả chương -> hiện nhãn chương kèm tooltip #2
+    expect(within(card2).getByText('Câu 1')).toBeInTheDocument();
+    const chBadge = card2.querySelector('.q-num-chapter');
+    expect(chBadge).not.toBeNull();
+    expect(chBadge).toHaveTextContent('Chương 2: Đạo hàm');
+    expect(chBadge).toHaveAttribute('title', '#2');
+
+    // Q3: source_number rỗng sau trim -> fallback bank_position 3, vẫn hiện nhãn chương đồng đều
+    expect(within(card3).getByText('Câu 3')).toBeInTheDocument();
+    const ch3Badge = card3.querySelector('.q-num-chapter');
+    expect(ch3Badge).not.toBeNull();
+    expect(ch3Badge).toHaveTextContent('Chương 2: Đạo hàm');
+    expect(ch3Badge).toHaveAttribute('title', 'Chương 2: Đạo hàm');
+
+    // Ngăn kéo sửa Q2 hiển thị Chỉnh sửa Câu 1 (theo source_number)
+    fireEvent.click(within(card2).getByRole('button', { name: 'Sửa Câu 1' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getAllByText('Chỉnh sửa Câu 1').length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy' }));
+
+    // Hộp thoại xóa Q2 hiển thị Xóa Câu 1:
+    fireEvent.click(within(card2).getByRole('button', { name: 'Xóa Câu 1' }));
+    const deleteDialog = await screen.findByRole('dialog', { name: 'Xóa câu hỏi' });
+    expect(within(deleteDialog).getByText(/Xóa Câu 1:/)).toBeInTheDocument();
+    fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Hủy' }));
+
+    // Tìm số "1" khớp cả hai câu có source_number='1'
+    const searchInput = screen.getByLabelText('Tìm câu hỏi trong bộ');
+    fireEvent.change(searchInput, { target: { value: '1' } });
+    const listbox = await screen.findByRole('listbox', { name: 'Gợi ý câu hỏi' });
+    expect(within(listbox).getByText('Đi tới Câu 1 · Trang 1')).toBeInTheDocument();
+    expect(
+      within(listbox).getByText('Đi tới Câu 1 (#2 · Chương 2: Đạo hàm) · Trang 1'),
+    ).toBeInTheDocument();
+
+    // Tìm số "2" khớp bank_position=2 của Q2
+    fireEvent.change(searchInput, { target: { value: '2' } });
+    expect(
+      within(listbox).getByText('Đi tới Câu 1 (#2 · Chương 2: Đạo hàm) · Trang 1'),
+    ).toBeInTheDocument();
+
+    // Lọc theo Chương 2: ẩn nhãn chương phụ và ưu tiên source_number='1' trong chương
+    fireEvent.keyDown(searchInput, { key: 'Escape' });
+    await selectCustomOption(
+      screen.getByRole('combobox', { name: 'Lọc theo chương' }),
+      '2. Chương 2: Đạo hàm',
+    );
+    const filteredCard2 = (await screen.findByText('Câu đầu chương đạo hàm')).closest('article')!;
+    const filteredCard3 = screen
+      .getByText('Câu tạo thủ công không có số gốc')
+      .closest('article')!;
+    expect(filteredCard2.querySelector('.q-num-chapter')).toBeNull();
+    expect(filteredCard3.querySelector('.q-num-chapter')).toBeNull();
+    fireEvent.change(searchInput, { target: { value: '1' } });
+    const chListbox = await screen.findByRole('listbox', { name: 'Gợi ý câu hỏi' });
+    const chOptions = within(chListbox).getAllByRole('option');
+    expect(chOptions[0]).toHaveTextContent('Đi tới Câu 1 · Trang 1');
+    expect(chOptions[0]).toHaveTextContent('Câu đầu chương đạo hàm');
+  });
 });

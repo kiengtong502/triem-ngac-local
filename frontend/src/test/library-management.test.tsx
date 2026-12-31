@@ -126,7 +126,7 @@ test('cancelled dirty warning preserves text and prevents destructive selection 
   expect(screen.queryByRole('dialog', { name: 'Xóa câu hỏi' })).not.toBeInTheDocument();
 });
 
-test('displays bank_position instead of source_number and updates all shifted labels after move', async () => {
+test('displays source_number and preserves original labels after move', async () => {
   const chapter = { id: 'chapter', title: 'One', order: 0 };
   const bank = {
     id: 'bank',
@@ -213,15 +213,18 @@ test('displays bank_position instead of source_number and updates all shifted la
   fireEvent.click(within(drawer).getByRole('button', { name: 'Đưa câu lên' }));
 
   await waitFor(() => {
-    expect(within(drawer).getByRole('heading', { level: 2, name: 'Chỉnh sửa Câu 6' })).toBeInTheDocument();
-    expect(within(drawer).getByRole('heading', { level: 3, name: 'Chỉnh sửa Câu 6' })).toBeInTheDocument();
+    const cards = document.querySelectorAll('.q-doc-card');
+    expect(cards[0]).toHaveTextContent('Câu gốc 7');
+    expect(cards[1]).toHaveTextContent('Câu gốc 6');
   });
-  // Card labels use updated bank_position (6 and 7) without displaying source_number label
+  // Card and drawer labels preserve source_number (7 and 6) after reordering
+  expect(within(drawer).getByRole('heading', { level: 2, name: 'Chỉnh sửa Câu 7' })).toBeInTheDocument();
+  expect(within(drawer).getByRole('heading', { level: 3, name: 'Chỉnh sửa Câu 7' })).toBeInTheDocument();
   const cards = document.querySelectorAll('.q-doc-card');
-  expect(cards[0].querySelector('.q-num')).toHaveTextContent('Câu 6');
+  expect(cards[0].querySelector('.q-num')).toHaveTextContent('Câu 7');
   expect(cards[0]).toHaveTextContent('Câu gốc 7');
   expect(cards[0].querySelector('.q-source')).toBeNull();
-  expect(cards[1].querySelector('.q-num')).toHaveTextContent('Câu 7');
+  expect(cards[1].querySelector('.q-num')).toHaveTextContent('Câu 6');
   expect(cards[1]).toHaveTextContent('Câu gốc 6');
   expect(cards[1].querySelector('.q-source')).toBeNull();
 });
@@ -242,7 +245,7 @@ test('quick-delete button on question card deletes without opening drawer and re
     id: `q-${idx + 1}`,
     chapter_id: 'chapter',
     bank_position: idx + 1,
-    source_number: String(idx + 1),
+    source_number: null,
     stem: [{ text: `Đề bài ${idx + 1}` }],
     choices: [],
     revision: 1,

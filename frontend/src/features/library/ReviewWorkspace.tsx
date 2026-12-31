@@ -93,6 +93,11 @@ export function parseQuestionNumberQuery(raw: string): number | null {
   return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
 }
 
+function getSourceNumber(question: QuestionDraft): string | null {
+  const raw = question.source_number?.trim();
+  return raw ? raw : null;
+}
+
 type QuestionSearchIndex = {
   key: string;
   items: QuestionDraft[];
@@ -464,24 +469,30 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
   const selectedQuestionListIdx = selectedQuestion
     ? questions.findIndex((q) => q.id === selectedQuestion.id)
     : -1;
+  const selectedQuestionFallback =
+    selectedQuestionListIdx >= 0
+      ? offset + selectedQuestionListIdx + 1
+      : position
+        ? position.index + 1
+        : '';
   const selectedQuestionNumber: number | string = selectedQuestion
-    ? (selectedQuestion.bank_position ??
-        (selectedQuestionListIdx >= 0
-          ? offset + selectedQuestionListIdx + 1
-          : position
-            ? position.index + 1
-            : ''))
+    ? (getSourceNumber(selectedQuestion) ??
+        selectedQuestion.bank_position ??
+        selectedQuestionFallback)
     : '';
   const deletingQuestionListIdx = deletingQuestion
     ? questions.findIndex((q) => q.id === deletingQuestion.id)
     : -1;
-  const deletingQuestionNumber: number | null = deletingQuestion
-    ? (deletingQuestion.bank_position ??
-        (deletingQuestionListIdx >= 0
-          ? offset + deletingQuestionListIdx + 1
-          : position
-            ? position.index + 1
-            : null))
+  const deletingQuestionFallback =
+    deletingQuestionListIdx >= 0
+      ? offset + deletingQuestionListIdx + 1
+      : position
+        ? position.index + 1
+        : null;
+  const deletingQuestionNumber: number | string | null = deletingQuestion
+    ? (getSourceNumber(deletingQuestion) ??
+        deletingQuestion.bank_position ??
+        deletingQuestionFallback)
     : null;
 
   useEffect(() => {
@@ -657,57 +668,95 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     const seenIds = new Set<string>();
     const hasFilter = Boolean(chapterFilter || issueFilter);
     const listOffsetBase = isSearchIndexComplete ? 0 : offset;
+    const isMultiChapterAllView = !chapterFilter && (bank?.chapters.length ?? 0) >= 2;
+
+    const pushSuggestion = (
+      item: QuestionDraft,
+      itemIndex: number,
+      kind: 'jump' | 'match',
+    ) => {
+      if (seenIds.has(item.id) || results.length >= MAX_SEARCH_SUGGESTIONS) return;
+      const listIndex = listOffsetBase + itemIndex;
+      const pos = item.bank_position ?? listIndex + 1;
+      const targetOffset = Math.floor(listIndex / PAGE_SIZE) * PAGE_SIZE;
+      const targetPage = Math.floor(listIndex / PAGE_SIZE) + 1;
+      const sourceNum = getSourceNumber(item);
+      const displayNum = sourceNum ?? pos;
+      const differsFromPos = sourceNum !== null && sourceNum !== String(pos);
+      const chTitle =
+        isMultiChapterAllView && differsFromPos && item.chapter_id
+          ? chapterMap.get(item.chapter_id)
+          : undefined;
+      const contextParts: string[] = [];
+      if (differsFromPos && isMultiChapterAllView) {
+        contextParts.push(`#${pos}`);
+        if (chTitle) contextParts.push(chTitle);
+      }
+      const contextSuffix = contextParts.length > 0 ? ` (${contextParts.join(' · ')})` : '';
+      const prefix = kind === 'jump' ? 'Đi tới ' : '';
+      seenIds.add(item.id);
+      results.push({
+        id: `${kind}-${item.id}`,
+        kind,
+        questionId: item.id,
+        position: pos,
+        listIndex,
+        targetPage,
+        targetOffset,
+        label: `${prefix}Câu ${displayNum}${contextSuffix} · Trang ${targetPage}`,
+        snippet: buildQuestionSnippet(item),
+      });
+    };
 
     if (parsedQuestionNumber !== null) {
       const n = parsedQuestionNumber;
-      let directIdx = activeSearchItems.findIndex(
-        (item) => item.bank_position === n,
-      );
-      if (directIdx < 0 && isSearchIndexComplete && n <= activeSearchItems.length) {
-        directIdx = n - 1;
-      }
-      if (directIdx < 0 && !isSearchIndexComplete) {
-        directIdx = activeSearchItems.findIndex(
-          (item, i) => (item.bank_position ?? offset + i + 1) === n,
-        );
-      }
-
-      if (directIdx >= 0) {
-        const item = activeSearchItems[directIdx];
-        const listIndex = listOffsetBase + directIdx;
-        const pos = item.bank_position ?? listIndex + 1;
-        const targetOffset = Math.floor(listIndex / PAGE_SIZE) * PAGE_SIZE;
-        const targetPage = Math.floor(listIndex / PAGE_SIZE) + 1;
-        seenIds.add(item.id);
-        results.push({
-          id: `jump-${item.id}`,
-          kind: 'jump',
-          questionId: item.id,
-          position: pos,
-          listIndex,
-          targetPage,
-          targetOffset,
-          label: `Đi tới Câu ${pos} · Trang ${targetPage}`,
-          snippet: buildQuestionSnippet(item),
-        });
-      } else if (!hasFilter && n <= totalQuestions) {
-        const listIndex = n - 1;
-        const targetOffset = Math.floor(listIndex / PAGE_SIZE) * PAGE_SIZE;
-        const targetPage = Math.floor(listIndex / PAGE_SIZE) + 1;
-        results.push({
-          id: `jump-pos-${n}`,
-          kind: 'jump',
-          questionId: null,
-          position: n,
-          listIndex,
-          targetPage,
-          targetOffset,
-          label: `Đi tới Câu ${n} · Trang ${targetPage}`,
-          snippet: searchIndexLoading ? 'Đang tải nội dung câu hỏi…' : '',
-        });
-      }
-
       const numNeedle = String(n);
+
+      // Priority 1: match source_number (already scoped to active chapter when filtered)
+      for (let i = 0; i < activeSearchItems.length && results.length < MAX_SEARCH_SUGGESTIONS; i++) {
+        if (getSourceNumber(activeSearchItems[i]) === numNeedle) {
+          pushSuggestion(activeSearchItems[i], i, 'jump');
+        }
+      }
+
+      // Priority 2: match bank_position
+      for (let i = 0; i < activeSearchItems.length && results.length < MAX_SEARCH_SUGGESTIONS; i++) {
+        if (activeSearchItems[i].bank_position === n) {
+          pushSuggestion(activeSearchItems[i], i, 'jump');
+        }
+      }
+
+      // Fallback positional jump when neither source_number nor bank_position matched
+      if (results.length === 0) {
+        let directIdx = -1;
+        if (isSearchIndexComplete && n <= activeSearchItems.length) {
+          directIdx = n - 1;
+        } else if (!isSearchIndexComplete) {
+          directIdx = activeSearchItems.findIndex(
+            (item, i) => (item.bank_position ?? offset + i + 1) === n,
+          );
+        }
+
+        if (directIdx >= 0) {
+          pushSuggestion(activeSearchItems[directIdx], directIdx, 'jump');
+        } else if (!hasFilter && n <= totalQuestions) {
+          const listIndex = n - 1;
+          const targetOffset = Math.floor(listIndex / PAGE_SIZE) * PAGE_SIZE;
+          const targetPage = Math.floor(listIndex / PAGE_SIZE) + 1;
+          results.push({
+            id: `jump-pos-${n}`,
+            kind: 'jump',
+            questionId: null,
+            position: n,
+            listIndex,
+            targetPage,
+            targetOffset,
+            label: `Đi tới Câu ${n} · Trang ${targetPage}`,
+            snippet: searchIndexLoading ? 'Đang tải nội dung câu hỏi…' : '',
+          });
+        }
+      }
+
       for (let i = 0; i < activeSearchItems.length && results.length < MAX_SEARCH_SUGGESTIONS; i++) {
         const item = activeSearchItems[i];
         if (seenIds.has(item.id)) continue;
@@ -716,22 +765,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
           runsToPlainText(c.content).toLocaleLowerCase('vi').includes(numNeedle),
         );
         if (!stem.includes(numNeedle) && !choiceMatch) continue;
-        const listIndex = listOffsetBase + i;
-        const pos = item.bank_position ?? listIndex + 1;
-        const targetOffset = Math.floor(listIndex / PAGE_SIZE) * PAGE_SIZE;
-        const targetPage = Math.floor(listIndex / PAGE_SIZE) + 1;
-        seenIds.add(item.id);
-        results.push({
-          id: `match-${item.id}`,
-          kind: 'match',
-          questionId: item.id,
-          position: pos,
-          listIndex,
-          targetPage,
-          targetOffset,
-          label: `Câu ${pos} · Trang ${targetPage}`,
-          snippet: buildQuestionSnippet(item),
-        });
+        pushSuggestion(item, i, 'match');
       }
       return results;
     }
@@ -744,21 +778,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
         runsToPlainText(c.content).toLocaleLowerCase('vi').includes(needle),
       );
       if (!stem.includes(needle) && !choiceMatch) continue;
-      const listIndex = listOffsetBase + i;
-      const pos = item.bank_position ?? listIndex + 1;
-      const targetOffset = Math.floor(listIndex / PAGE_SIZE) * PAGE_SIZE;
-      const targetPage = Math.floor(listIndex / PAGE_SIZE) + 1;
-      results.push({
-        id: `match-${item.id}`,
-        kind: 'match',
-        questionId: item.id,
-        position: pos,
-        listIndex,
-        targetPage,
-        targetOffset,
-        label: `Câu ${pos} · Trang ${targetPage}`,
-        snippet: buildQuestionSnippet(item),
-      });
+      pushSuggestion(item, i, 'match');
     }
     return results;
   }, [
@@ -771,6 +791,8 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     issueFilter,
     totalQuestions,
     searchIndexLoading,
+    bank?.chapters.length,
+    chapterMap,
   ]);
 
   function jumpToQuestion(target: QuestionSearchSuggestion) {
@@ -1983,7 +2005,17 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
               >
                 {visibleQuestions.map((q, idx) => {
                   const listIdx = questions.indexOf(q);
-                  const displayNumber = q.bank_position ?? offset + (listIdx >= 0 ? listIdx : idx) + 1;
+                  const fallbackPosition = q.bank_position ?? offset + (listIdx >= 0 ? listIdx : idx) + 1;
+                  const sourceNum = getSourceNumber(q);
+                  const displayNumber = sourceNum ?? fallbackPosition;
+                  const differsFromPosition =
+                    sourceNum !== null && sourceNum !== String(fallbackPosition);
+                  const chapterLabel =
+                    !chapterFilter &&
+                    (bank?.chapters.length ?? 0) >= 2 &&
+                    q.chapter_id
+                      ? chapterMap.get(q.chapter_id)
+                      : undefined;
                   const docId = q.source_refs?.[0]?.document_id;
                   const sourceFilename =
                     (docId ? bank?.sources?.find((s) => s.id === docId)?.filename : undefined) ??
@@ -1998,6 +2030,14 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                       <div className="q-doc-stem">
                         <span className="q-num tabular">
                           Câu {displayNumber}
+                          {chapterLabel && (
+                            <span
+                              className="q-num-chapter"
+                              title={differsFromPosition ? `#${fallbackPosition}` : chapterLabel}
+                            >
+                              {chapterLabel}
+                            </span>
+                          )}
                         </span>
                         <TextRuns
                           runs={q.stem}
