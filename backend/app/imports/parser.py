@@ -27,13 +27,14 @@ CHAPTER = re.compile(
     re.I,
 )
 ANSWER_HEADING = re.compile(
-    rf'^\s*(?:Bảng\s+)?đáp án(?:\s+đúng)?(?:\s+((?:Chương|Phần)\s+{_CHAPTER_INDEX}\b.*?))?\s*:?\s*$',
+    rf'^\s*(?:Bảng\s+)?đáp án(?:\s+đúng)?(?:\s*\([^()\r\n]{{1,40}}\))?(?:\s+((?:Chương|Phần)\s+{_CHAPTER_INDEX}\b.*?))?\s*:?\s*$',
     re.I,
 )
 TOC_HEADING = re.compile(r'^\s*(?:MỤC\s+LỤC|TABLE\s+OF\s+CONTENTS)\s*:?\s*$', re.I)
 TOC_LINE = re.compile(r'(?:\.{3,}\s*\d+|(?:\.{6,}|…{3,})\s*\d*)\s*$')
+_ANSWER_HEADER_TOKEN = r'(?:Câu(?:\s+hỏi)?|Đáp(?:\s+án(?:\s+đúng)?)?|STT)'
 ANSWER_TABLE_HEADER = re.compile(
-    r'^\s*(?:Câu(?:\s+hỏi)?|Đáp\s+án(?:\s+đúng)?|STT)(?:\s+(?:Câu(?:\s+hỏi)?|Đáp\s+án(?:\s+đúng)?|STT))+\s*$',
+    rf'^\s*(?:{_ANSWER_HEADER_TOKEN}(?:\s+{_ANSWER_HEADER_TOKEN})+|án(?:\s+đúng)?(?:\s+án(?:\s+đúng)?)+)\s*$',
     re.I,
 )
 INLINE_ANSWER = re.compile(r'^\s*Đáp án(?:\s+đúng)?\s*(?::|：|là)\s*\(?([A-Z])\b\)?[.:：]?\s*', re.I)
@@ -526,7 +527,11 @@ def _chapter_continues_answer_table(blocks, index, image_offsets_by_index=()):
                 return True
             if len(cells) >= 2 and cells[0].isdigit() and re.fullmatch('[A-Z]', cells[1], re.I):
                 return True
-            return False
+            if ANSWER_TABLE_HEADER.match(text):
+                return True
+            pairs = list(ANSWER_PAIR.finditer(text))
+            remainder = ANSWER_PAIR.sub('', text).strip(' ,;|\t\r\n')
+            return bool(pairs and not remainder)
         if ANSWER_TABLE_HEADER.match(text):
             return True
         number = QUESTION.match(text)
@@ -538,7 +543,7 @@ def _chapter_continues_answer_table(blocks, index, image_offsets_by_index=()):
             if _has_choice_group(blocks, next_index, number, inline, image_offsets_by_index):
                 return False
         pairs = list(ANSWER_PAIR.finditer(text))
-        remainder = ANSWER_PAIR.sub('', text).strip(' ,;|\t')
+        remainder = ANSWER_PAIR.sub('', text).strip(' ,;|\t\r\n')
         if pairs and not remainder:
             return True
         if len(pairs) == 1 and not text[:pairs[0].start()].strip():
@@ -759,7 +764,7 @@ def parse_document(document: ExtractedDocument) -> ParsedDocument:
                     add_entry(block, cells[0], cells[1], explanation)
                     continue
             pairs = list(ANSWER_PAIR.finditer(text))
-            remainder = ANSWER_PAIR.sub('', text).strip(' ,;|\t')
+            remainder = ANSWER_PAIR.sub('', text).strip(' ,;|\t\r\n')
             if pairs and not remainder:
                 for pair in pairs:
                     add_entry(block, pair.group(1), pair.group(2))

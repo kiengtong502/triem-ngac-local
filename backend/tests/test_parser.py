@@ -795,3 +795,72 @@ def test_chapter_range_lines_are_not_parsed_as_single_chapters():
     ]
     assert len(result.questions) == 2
     assert [q.chapter_id for q in result.questions] == [c.id for c in result.chapters]
+
+
+def test_answer_table_multiline_table_row_and_chapter_continuation():
+    doc_id = uuid4()
+    blocks = [
+        _para_block(doc_id, 0, 'Chương Nhập môn'),
+        _para_block(doc_id, 1, 'Câu 1. Nội dung chương nhập môn?'),
+        _para_block(doc_id, 2, 'A. Một'),
+        _para_block(doc_id, 3, 'B. Hai'),
+        _para_block(doc_id, 4, 'Chương 1: Cơ sở lý luận'),
+        _para_block(doc_id, 5, 'Câu 1. Nội dung chương 1?'),
+        _para_block(doc_id, 6, 'A. Một'),
+        _para_block(doc_id, 7, 'B. Hai'),
+        _para_block(doc_id, 8, 'ĐÁP ÁN'),
+        _para_block(doc_id, 9, 'Chương Nhập môn'),
+        _table_block(
+            doc_id,
+            10,
+            ['1 B ', '14 B ', '27 A ', '40 B'],
+            runs=[TextRun(text='1 B \n14 B \n27 A \n40 B')],
+        ),
+        _para_block(doc_id, 11, 'Chương 1'),
+        _table_block(
+            doc_id,
+            12,
+            ['1 A ', '24 D ', '47 C'],
+            runs=[TextRun(text='1 A \n24 D \n47 C')],
+        ),
+    ]
+    doc = ExtractedDocument(document_id=doc_id, suggested_title='MultilineAnswerRow', warnings=[], blocks=blocks)
+    result = importlib.import_module('app.imports.parser').parse_document(doc)
+    assert [(e.chapter_hint, e.source_number, e.choice_label) for e in result.answer_entries] == [
+        ('Chương Nhập môn', '1', 'B'),
+        ('Chương Nhập môn', '14', 'B'),
+        ('Chương Nhập môn', '27', 'A'),
+        ('Chương Nhập môn', '40', 'B'),
+        ('Chương 1', '1', 'A'),
+        ('Chương 1', '24', 'D'),
+        ('Chương 1', '47', 'C'),
+    ]
+    assert result.unclassified == []
+    assert [i for i in result.issues if i.code == 'unclassified_block'] == []
+
+
+@pytest.mark.parametrize('heading', ['ĐÁP ÁN (ANSWER KEY)', 'BẢNG ĐÁP ÁN (CHÍNH THỨC)'])
+def test_answer_heading_parenthetical_subtitle_and_wrapped_table_header(heading):
+    from app.imports.parser import ANSWER_TABLE_HEADER
+
+    result = parse_lines([
+        'Câu 1. Mạng máy tính là gì?',
+        'A. Một',
+        'B. Hai',
+        'Câu 2. Định tuyến là gì?',
+        'A. Ba',
+        'B. Bốn',
+        heading,
+        'Câu Đáp Câu Đáp Câu Đáp Câu Đáp Câu Đáp ',
+        'án án án án án',
+        '1 A 21 B 41 C 61 C 81 B',
+        '2 B 22 B 42 A 62 A 82 A',
+    ])
+    assert [(e.source_number, e.choice_label) for e in result.answer_entries] == [
+        ('1', 'A'), ('21', 'B'), ('41', 'C'), ('61', 'C'), ('81', 'B'),
+        ('2', 'B'), ('22', 'B'), ('42', 'A'), ('62', 'A'), ('82', 'A'),
+    ]
+    assert result.unclassified == []
+    assert [i for i in result.issues if i.code == 'unclassified_block'] == []
+    for non_header in ('Câu 1 A', '1 A 21 B', 'án lệ là gì', 'Câu hỏi trắc nghiệm', 'án'):
+        assert ANSWER_TABLE_HEADER.match(non_header) is None
