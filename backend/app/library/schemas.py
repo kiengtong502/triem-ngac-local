@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.imports.schemas import ChapterDraft, QuestionDraft, SourceDocumentSummary, TextRun, QuestionImageRef
+from app.imports.schemas import ChapterDraft, QuestionDraft, SourceDocumentSummary, SourceRef, TextRun, QuestionImageRef
 
 
 class ErrorResponse(BaseModel):
@@ -117,3 +117,8 @@ class CleanQuestion(BaseModel):
     stem: list[TextRun]
     choices: list[CleanChoice]
     issues: list[CleanIssue]
+
+
+class SourcePageLinks(BaseModel):
+    page_to_answer: dict[str, SourceRef] = Field(default_factory=dict)
+    answer_pages: list[str] = Field(default_factory=list)

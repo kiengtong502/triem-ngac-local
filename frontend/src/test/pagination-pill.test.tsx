@@ -480,4 +480,109 @@ describe('useHorizontalPaginationPill slot motion', () => {
       HTMLElement.prototype.getBoundingClientRect = originalRect;
     }
   });
+
+  it('ignores container viewport translation (e.g. drawer slide-in) by measuring relative to nav', () => {
+    function DrawerTranslatedHarness({
+      page,
+      slots,
+      drawerLeft,
+    }: {
+      page: number;
+      slots: Array<number | '…'>;
+      drawerLeft: number;
+    }) {
+      const navRef = useRef<HTMLElement>(null);
+      useHorizontalPaginationPill(navRef, page, false);
+      const { widths, lefts } = computeSlotLayout(slots);
+
+      const setRect = (el: HTMLElement | null, left: number, width: number) => {
+        if (!el) return;
+        Object.defineProperty(el, 'getBoundingClientRect', {
+          configurable: true,
+          value: () => ({
+            left,
+            right: left + width,
+            top: 0,
+            bottom: 40,
+            width,
+            height: 40,
+            x: left,
+            y: 0,
+            toJSON: () => ({}),
+          }),
+        });
+      };
+
+      const totalWidth = lefts[lefts.length - 1] + widths[widths.length - 1];
+
+      return (
+        <nav
+          ref={(el) => {
+            navRef.current = el;
+            setRect(el, drawerLeft, totalWidth);
+          }}
+          className="pagination"
+          aria-label="Phân trang trong drawer"
+        >
+          <button
+            type="button"
+            aria-label="Trang trước"
+            ref={(el) => setRect(el, drawerLeft + lefts[0], widths[0])}
+          >
+            &lt;
+          </button>
+          {slots.map((slot, idx) =>
+            slot === '…' ? (
+              <span
+                key={`dots-${idx}`}
+                className="dots"
+                aria-hidden="true"
+                ref={(el) => setRect(el, drawerLeft + lefts[idx + 1], widths[idx + 1])}
+              >
+                …
+              </span>
+            ) : (
+              <button
+                key={slot}
+                type="button"
+                aria-current={slot === page ? 'page' : undefined}
+                aria-label={`Trang ${slot}`}
+                ref={(el) => setRect(el, drawerLeft + lefts[idx + 1], widths[idx + 1])}
+              >
+                {slot === page && <span className="pagination-active-bg" aria-hidden="true" />}
+                <span className="pagination-label">{slot}</span>
+              </button>
+            ),
+          )}
+          <button
+            type="button"
+            aria-label="Trang sau"
+            ref={(el) =>
+              setRect(el, drawerLeft + lefts[lefts.length - 1], widths[widths.length - 1])
+            }
+          >
+            &gt;
+          </button>
+        </nav>
+      );
+    }
+
+    const fixedSlots: Array<number | '…'> = [1, 2, 3, 4, 5, '…', 24];
+    // Mount mid-animation while drawer is still shifted right at x=640
+    const { rerender } = render(
+      <DrawerTranslatedHarness page={1} slots={fixedSlots} drawerLeft={640} />,
+    );
+    expect(animateCalls).toHaveLength(0);
+
+    // Drawer finishes sliding to x=400 and user clicks page 2
+    rerender(<DrawerTranslatedHarness page={2} slots={fixedSlots} drawerLeft={400} />);
+
+    // Unchanged slots must NOT animate from viewport delta (+240px)
+    expect(animateCalls.find((c) => c.label === 'Trang 1')).toBeUndefined();
+    expect(animateCalls.find((c) => c.label === 'Trang 24')).toBeUndefined();
+    // Pill slides purely by 1 button step (-44px), unaffected by drawer translation
+    expect(animateCalls.find((c) => c.label === 'pill')?.keyframes[0]).toEqual({
+      transform: 'translateX(-44px) scaleX(1)',
+    });
+  });
 });

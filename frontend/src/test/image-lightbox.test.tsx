@@ -27,6 +27,7 @@ test('ImageLightboxModal renders fullscreen dark scrim with zoom pill, reset, do
   expect(largeImg).toBeInTheDocument();
   expect(largeImg).toHaveAttribute('src', '/api/v1/images/img-1');
   expect(largeImg).toHaveAttribute('data-zoom', '100');
+  expect(largeImg).toHaveAttribute('draggable', 'false');
   expect(largeImg).toHaveAttribute('title', 'Nhấp đúp để phóng to 200%');
 
   const zoomOutBtn = within(dialog).getByRole('button', { name: 'Thu nhỏ ảnh' });
@@ -60,7 +61,10 @@ test('ImageLightboxModal renders fullscreen dark scrim with zoom pill, reset, do
   // Double-click toggles between 100% and 200%
   fireEvent.doubleClick(largeImg);
   expect(within(dialog).getByText('200%')).toBeInTheDocument();
-  expect(largeImg).toHaveAttribute('title', 'Nhấp đúp để về vừa khung');
+  expect(largeImg).toHaveAttribute(
+    'title',
+    'Nhấp đúp để về vừa khung · Giữ chuột phải để kéo di chuyển',
+  );
   fireEvent.doubleClick(largeImg);
   expect(within(dialog).getByText('100%')).toBeInTheDocument();
 
@@ -74,9 +78,9 @@ test('ImageLightboxModal renders fullscreen dark scrim with zoom pill, reset, do
   fireEvent.keyDown(document, { key: '0' });
   expect(within(dialog).getByText('100%')).toBeInTheDocument();
 
-  // Clicking on the dark scrim closes dialog and restores focus
+  // Clicking on the dark scrim with left mouse button closes dialog and restores focus
   const stage = dialog.querySelector('.image-lightbox-stage') as HTMLDivElement;
-  fireEvent.mouseDown(stage);
+  fireEvent.mouseDown(stage, { button: 0 });
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(trigger).toHaveFocus();
 
@@ -111,4 +115,101 @@ test('ImageLightboxModal closes and triggers fallback error handler when large i
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.getByRole('alert')).toHaveTextContent('Không tải được ảnh: Ảnh lỗi');
   onErrorSpy.mockRestore();
+});
+
+test('ImageLightboxModal supports right-click drag panning when overflowing and suppresses only the trailing contextmenu', () => {
+  render(
+    <QuestionImages
+      images={[{ asset_id: 'img-pan', alt: 'Ảnh lớn' }]}
+      imageUrl={ownerImageUrl}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Xem lớn: Ảnh lớn' }));
+  const dialog = screen.getByRole('dialog', { name: 'Ảnh lớn' });
+  const stage = dialog.querySelector('.image-lightbox-stage') as HTMLDivElement;
+  const largeImg = dialog.querySelector('img.question-image-large') as HTMLImageElement;
+
+  Object.defineProperty(stage, 'clientWidth', { value: 400, configurable: true });
+  Object.defineProperty(stage, 'clientHeight', { value: 300, configurable: true });
+  Object.defineProperty(stage, 'scrollWidth', { value: 900, configurable: true });
+  Object.defineProperty(stage, 'scrollHeight', { value: 700, configurable: true });
+  stage.scrollLeft = 100;
+  stage.scrollTop = 80;
+
+  fireEvent.mouseDown(largeImg, { button: 2, clientX: 200, clientY: 150 });
+  expect(stage).not.toHaveClass('is-panning');
+
+  // Movement within 3px threshold does not start panning
+  fireEvent.mouseMove(window, { clientX: 203, clientY: 152 });
+  expect(stage).not.toHaveClass('is-panning');
+  expect(stage.scrollLeft).toBe(100);
+  expect(stage.scrollTop).toBe(80);
+
+  // Movement past 3px threshold activates panning and scrolls opposite the drag delta
+  fireEvent.mouseMove(window, { clientX: 250, clientY: 190 });
+  expect(stage).toHaveClass('is-panning');
+  expect(stage.scrollLeft).toBe(50);
+  expect(stage.scrollTop).toBe(40);
+
+  fireEvent.mouseMove(window, { clientX: 160, clientY: 110 });
+  expect(stage.scrollLeft).toBe(140);
+  expect(stage.scrollTop).toBe(120);
+
+  fireEvent.mouseUp(window, { button: 2 });
+  expect(stage).not.toHaveClass('is-panning');
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+  // Context menu right after a drag is prevented once
+  const suppressedMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+  stage.dispatchEvent(suppressedMenu);
+  expect(suppressedMenu.defaultPrevented).toBe(true);
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+  // A subsequent right-click without dragging is not prevented
+  const nextMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+  stage.dispatchEvent(nextMenu);
+  expect(nextMenu.defaultPrevented).toBe(false);
+});
+
+test('ImageLightboxModal does not prevent contextmenu or close on right-click without drag', () => {
+  render(
+    <QuestionImages
+      images={[{ asset_id: 'img-rc', alt: 'Ảnh thường' }]}
+      imageUrl={ownerImageUrl}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Xem lớn: Ảnh thường' }));
+  const dialog = screen.getByRole('dialog', { name: 'Ảnh thường' });
+  const stage = dialog.querySelector('.image-lightbox-stage') as HTMLDivElement;
+  const largeImg = dialog.querySelector('img.question-image-large') as HTMLImageElement;
+
+  Object.defineProperty(stage, 'clientWidth', { value: 400, configurable: true });
+  Object.defineProperty(stage, 'clientHeight', { value: 300, configurable: true });
+  Object.defineProperty(stage, 'scrollWidth', { value: 900, configurable: true });
+  Object.defineProperty(stage, 'scrollHeight', { value: 700, configurable: true });
+
+  // Right-click on the image without dragging
+  fireEvent.mouseDown(largeImg, { button: 2, clientX: 120, clientY: 120 });
+  fireEvent.mouseUp(window, { button: 2 });
+  const imgMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+  largeImg.dispatchEvent(imgMenu);
+  expect(imgMenu.defaultPrevented).toBe(false);
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+  // Right-click on the stage scrim without dragging
+  fireEvent.mouseDown(stage, { button: 2, clientX: 20, clientY: 20 });
+  fireEvent.mouseUp(window, { button: 2 });
+  const stageMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+  stage.dispatchEvent(stageMenu);
+  expect(stageMenu.defaultPrevented).toBe(false);
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+  // Right-click on the outer backdrop scrim does not close modal
+  fireEvent.mouseDown(dialog, { button: 2, clientX: 5, clientY: 5 });
+  const backdropMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+  dialog.dispatchEvent(backdropMenu);
+  expect(backdropMenu.defaultPrevented).toBe(false);
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
 });

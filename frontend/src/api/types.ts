@@ -2100,6 +2100,8 @@ export interface components {
             explanation?: components["schemas"]["TextRun"][];
             /** Source Refs */
             source_refs?: components["schemas"]["SourceRef"][];
+            /** Answer Source Refs */
+            answer_source_refs?: components["schemas"]["SourceRef"][];
             /** Answer Evidence */
             answer_evidence?: components["schemas"]["Issue"][];
             /** Issues */

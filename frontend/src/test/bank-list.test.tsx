@@ -51,6 +51,8 @@ test('delete disables confirmation while pending, retains the card on failure an
   );
 
   const card = (await screen.findByRole('link', { name: target.title })).closest('article')!;
+  expect(within(card).getByText(`${target.question_count} câu hỏi`)).toBeInTheDocument();
+  expect(within(card).queryByText(/phiên bản/i)).not.toBeInTheDocument();
   const deleteTrigger = within(card).getByRole('button', { name: `Xóa bộ câu hỏi ${target.title}` });
   fireEvent.click(deleteTrigger);
 
@@ -247,14 +249,53 @@ test('search #429, honest sort #317, view toggle #308, and static pagination #44
   expect(document.querySelectorAll('#bank-collection .bank-item')).toHaveLength(6);
 });
 
-test('buildPageSlots uses compact [curr-1, curr, curr+1] window with boundary ellipses', () => {
+test('issue badge links directly to bank review workspace filtered by __any__', async () => {
+  const bankWithIssues: BankSummary = {
+    id: 'bank-issues',
+    title: 'Bộ có câu cần kiểm tra',
+    revision: 2,
+    question_count: 42,
+    issue_count: 5,
+    created_at: '2026-12-15T01:00:00Z',
+  };
+  const cleanBank: BankSummary = {
+    id: 'bank-clean',
+    title: 'Bộ sạch',
+    revision: 1,
+    question_count: 10,
+    issue_count: 0,
+    created_at: '2026-12-15T02:00:00Z',
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(JSON.stringify([bankWithIssues, cleanBank]), { status: 200 })),
+  );
+
+  render(
+    <MemoryRouter>
+      <BankList />
+    </MemoryRouter>,
+  );
+
+  const issueCard = (await screen.findByRole('link', { name: bankWithIssues.title })).closest('article')!;
+  const issueLink = within(issueCard).getByRole('link', { name: '5 cần kiểm tra' });
+  expect(issueLink).toHaveAttribute('href', `/banks/${bankWithIssues.id}?issue=__any__`);
+  expect(issueLink).toHaveAttribute('title', '5 cần kiểm tra');
+  expect(issueLink).toHaveClass('badge', 'badge-warn', 'bank-issue-badge', 'bank-issue-link');
+
+  const cleanCard = screen.getByRole('link', { name: cleanBank.title }).closest('article')!;
+  expect(within(cleanCard).queryByText(/cần kiểm tra/i)).not.toBeInTheDocument();
+});
+
+test('buildPageSlots uses fixed 7 slots when total > 7', () => {
   expect(buildPageSlots(1, 1)).toEqual([1]);
   expect(buildPageSlots(3, 5)).toEqual([1, 2, 3, 4, 5]);
-  expect(buildPageSlots(1, 24)).toEqual([1, 2, '…', 24]);
-  expect(buildPageSlots(2, 24)).toEqual([1, 2, 3, '…', 24]);
-  expect(buildPageSlots(3, 24)).toEqual([1, 2, 3, 4, '…', 24]);
-  expect(buildPageSlots(4, 24)).toEqual([1, '…', 3, 4, 5, '…', 24]);
-  expect(buildPageSlots(22, 24)).toEqual([1, '…', 21, 22, 23, 24]);
-  expect(buildPageSlots(23, 24)).toEqual([1, '…', 22, 23, 24]);
-  expect(buildPageSlots(24, 24)).toEqual([1, '…', 23, 24]);
+  expect(buildPageSlots(4, 7)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  expect(buildPageSlots(1, 24)).toEqual([1, 2, 3, 4, 5, '…', 24]);
+  expect(buildPageSlots(4, 24)).toEqual([1, 2, 3, 4, 5, '…', 24]);
+  expect(buildPageSlots(5, 24)).toEqual([1, '…', 4, 5, 6, '…', 24]);
+  expect(buildPageSlots(12, 24)).toEqual([1, '…', 11, 12, 13, '…', 24]);
+  expect(buildPageSlots(20, 24)).toEqual([1, '…', 19, 20, 21, '…', 24]);
+  expect(buildPageSlots(21, 24)).toEqual([1, '…', 20, 21, 22, 23, 24]);
+  expect(buildPageSlots(24, 24)).toEqual([1, '…', 20, 21, 22, 23, 24]);
 });

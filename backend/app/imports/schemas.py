@@ -142,6 +142,7 @@ class QuestionDraft(BaseModel):
     correct_choice_id: UUID | None = None
     explanation: list[TextRun] = Field(default_factory=list)
     source_refs: list[SourceRef] = Field(default_factory=list)
+    answer_source_refs: list[SourceRef] = Field(default_factory=list)
     answer_evidence: list[Issue] = Field(default_factory=list)
     issues: list[Issue] = Field(default_factory=list)
     revision: int = Field(default=1, ge=1)

@@ -15,38 +15,109 @@ type SourceBlockPage = components['schemas']['SourceBlockPage'];
 type SourceDocumentSummary = components['schemas']['SourceDocumentSummary'];
 type SourceRef = components['schemas']['SourceRef'];
 
+interface SourcePageLinks {
+  page_to_answer: Record<string, SourceRef>;
+  answer_pages: string[];
+}
+
 interface SourcePanelProps {
   sources: SourceDocumentSummary[];
   activeSourceRefs?: SourceRef[];
+  answerSourceRefs?: SourceRef[];
+  bankId?: string;
+  bankRevision?: number;
   onCloseMobile?: () => void;
 }
+
+function sourceRefsKey(refs: SourceRef[]): string {
+  return refs
+    .map((ref) => `${ref.document_id}:${ref.page ?? ''}:${ref.block_ids.join(',')}`)
+    .join('|');
+}
+
+const DEFAULT_PDF_ASPECT_RATIO = 210 / 297;
 
 export default function SourcePanel({
   sources,
   activeSourceRefs = [],
+  answerSourceRefs = [],
+  bankId,
+  bankRevision,
 }: SourcePanelProps) {
   const reducedMotion = useReducedMotion();
-  const preferredDocId = activeSourceRefs[0]?.document_id ?? sources[0]?.id ?? '';
+  const initialQuestionRef = activeSourceRefs[0];
+  const initialAnswerRef = answerSourceRefs[0];
+  const preferredDocId = initialQuestionRef?.document_id ?? sources[0]?.id ?? '';
   const [selectedDocId, setSelectedDocId] = useState<string>(preferredDocId);
-  const [page, setPage] = useState<number>(activeSourceRefs[0]?.page ?? 1);
+  const [page, setPage] = useState<number>(initialQuestionRef?.page ?? 1);
+  const [focusTarget, setFocusTarget] = useState<'question' | 'answer'>('question');
+  const [currentQuestionRef, setCurrentQuestionRef] = useState<SourceRef | undefined>(
+    initialQuestionRef,
+  );
+  const [currentAnswerRef, setCurrentAnswerRef] = useState<SourceRef | undefined>(initialAnswerRef);
+  const [pageToAnswer, setPageToAnswer] = useState<Record<string, SourceRef>>({});
+  const [answerPages, setAnswerPages] = useState<string[]>([]);
   const [blocks, setBlocks] = useState<SourceBlock[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pageAspectRatio, setPageAspectRatio] = useState<number>(DEFAULT_PDF_ASPECT_RATIO);
   const paginationNavRef = useRef<HTMLElement>(null);
+  const jumpBarRef = useRef<HTMLDivElement>(null);
+  const blockContainerRef = useRef<HTMLDivElement>(null);
 
   useHorizontalPaginationPill(paginationNavRef, page, Boolean(reducedMotion));
 
-  const refDocId = activeSourceRefs[0]?.document_id ?? '';
-  const refPage = activeSourceRefs[0]?.page ?? null;
+  useEffect(() => {
+    if (!bankId) {
+      setPageToAnswer({});
+      setAnswerPages([]);
+      return;
+    }
+
+    let cancelled = false;
+    api<SourcePageLinks>(`/api/v1/banks/${bankId}/source-page-links`)
+      .then((res) => {
+        if (cancelled) return;
+        const nextMap =
+          res &&
+          typeof res === 'object' &&
+          res.page_to_answer &&
+          typeof res.page_to_answer === 'object' &&
+          !Array.isArray(res.page_to_answer)
+            ? res.page_to_answer
+            : {};
+        const nextPages =
+          res && typeof res === 'object' && Array.isArray(res.answer_pages) ? res.answer_pages : [];
+        setPageToAnswer(nextMap);
+        setAnswerPages(nextPages);
+      })
+      .catch(() => {
+        // Bỏ qua lỗi im lặng để không bao giờ chặn hiển thị tài liệu nguồn.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [bankId, bankRevision]);
+
+  const answerPagesSet = useMemo(() => new Set(answerPages), [answerPages]);
+
+  const refDocId = initialQuestionRef?.document_id ?? '';
+  const refPage = initialQuestionRef?.page ?? null;
+  const syncKey = `${sourceRefsKey(activeSourceRefs)}::${sourceRefsKey(answerSourceRefs)}`;
+  const prevSyncKeyRef = useRef<string>(syncKey);
 
   useEffect(() => {
+    if (prevSyncKeyRef.current === syncKey) return;
+    prevSyncKeyRef.current = syncKey;
+    setFocusTarget('question');
+    setCurrentQuestionRef(activeSourceRefs[0]);
+    setCurrentAnswerRef(answerSourceRefs[0]);
     if (refDocId) {
       setSelectedDocId(refDocId);
-      if (refPage) {
-        setPage(refPage);
-      }
+      setPage(refPage ?? 1);
     }
-  }, [refDocId, refPage]);
+  }, [syncKey, refDocId, refPage, activeSourceRefs, answerSourceRefs]);
 
   useEffect(() => {
     if (sources.length === 0) return;
@@ -55,9 +126,58 @@ export default function SourcePanel({
     );
   }, [sources]);
 
+  const hasDistinctAnswerJump = useMemo(() => {
+    if (!currentAnswerRef) return false;
+    if (!currentQuestionRef) return true;
+    if (currentAnswerRef.document_id !== currentQuestionRef.document_id) return true;
+    if (currentAnswerRef.page != null || currentQuestionRef.page != null) {
+      return currentAnswerRef.page !== currentQuestionRef.page;
+    }
+    const qBlocks = new Set(currentQuestionRef.block_ids);
+    const aBlocks = currentAnswerRef.block_ids;
+    if (aBlocks.length === 0 && qBlocks.size === 0) return false;
+    if (aBlocks.length !== qBlocks.size) return true;
+    return aBlocks.some((id) => !qBlocks.has(id));
+  }, [currentAnswerRef, currentQuestionRef]);
+
+  useHorizontalPaginationPill(
+    jumpBarRef,
+    `${syncKey}:${hasDistinctAnswerJump ? '1' : '0'}:${focusTarget}`,
+    Boolean(reducedMotion),
+    {
+      activeSelector: "button[aria-pressed='true']",
+      pillSelector: '.seg-indicator',
+    },
+  );
+
+  const displaySourceRefs = useMemo(
+    () => (focusTarget === 'answer' && hasDistinctAnswerJump ? answerSourceRefs : activeSourceRefs),
+    [focusTarget, hasDistinctAnswerJump, answerSourceRefs, activeSourceRefs],
+  );
+
   const currentSource = useMemo(
     () => sources.find((s) => s.id === selectedDocId) ?? sources[0] ?? null,
     [sources, selectedDocId],
+  );
+
+  useEffect(() => {
+    setPageAspectRatio(DEFAULT_PDF_ASPECT_RATIO);
+  }, [currentSource?.id]);
+
+  const questionSource = useMemo(
+    () =>
+      currentQuestionRef
+        ? sources.find((s) => s.id === currentQuestionRef.document_id) ?? null
+        : null,
+    [sources, currentQuestionRef],
+  );
+
+  const answerSource = useMemo(
+    () =>
+      currentAnswerRef
+        ? sources.find((s) => s.id === currentAnswerRef.document_id) ?? null
+        : null,
+    [sources, currentAnswerRef],
   );
 
   const pageCount = currentSource?.page_count ?? null;
@@ -68,13 +188,13 @@ export default function SourcePanel({
 
   const highlightedBlockIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const ref of activeSourceRefs) {
+    for (const ref of displaySourceRefs) {
       for (const bid of ref.block_ids) {
         ids.add(bid);
       }
     }
     return ids;
-  }, [activeSourceRefs]);
+  }, [displaySourceRefs]);
 
   useEffect(() => {
     if (!currentSource || currentSource.kind === 'pdf') {
@@ -103,6 +223,67 @@ export default function SourcePanel({
     };
   }, [currentSource]);
 
+  useEffect(() => {
+    if (!currentSource || currentSource.kind === 'pdf' || highlightedBlockIds.size === 0) return;
+    const container = blockContainerRef.current;
+    if (!container) return;
+    const highlightedEl = container.querySelector<HTMLElement>('.source-block.highlighted');
+    if (highlightedEl && typeof highlightedEl.scrollIntoView === 'function') {
+      highlightedEl.scrollIntoView({
+        block: 'nearest',
+        behavior: reducedMotion ? 'auto' : 'smooth',
+      });
+    }
+  }, [blocks, currentSource, highlightedBlockIds, focusTarget, reducedMotion]);
+
+  function handleUserNavigate(targetDocId: string, targetPage: number) {
+    setSelectedDocId(targetDocId);
+    setPage(targetPage);
+    if (!targetDocId) return;
+
+    const targetSource = sources.find((s) => s.id === targetDocId);
+    if (targetSource && targetSource.kind !== 'pdf') {
+      if (currentAnswerRef?.document_id === targetDocId) {
+        setFocusTarget('answer');
+      } else if (currentQuestionRef?.document_id === targetDocId) {
+        setFocusTarget('question');
+      }
+      return;
+    }
+
+    const key = `${targetDocId}:${targetPage}`;
+    if (answerPagesSet.has(key)) {
+      setCurrentAnswerRef({ document_id: targetDocId, page: targetPage, block_ids: [] });
+      setFocusTarget('answer');
+      return;
+    }
+
+    setCurrentQuestionRef({ document_id: targetDocId, page: targetPage, block_ids: [] });
+    setFocusTarget('question');
+    const mapped = pageToAnswer[key];
+    if (mapped && (mapped.document_id !== targetDocId || mapped.page !== targetPage)) {
+      setCurrentAnswerRef(mapped);
+    }
+  }
+
+  function handleJumpToQuestion() {
+    setFocusTarget('question');
+    if (currentQuestionRef) {
+      setSelectedDocId(currentQuestionRef.document_id);
+      setPage(currentQuestionRef.page ?? 1);
+    }
+  }
+
+  function handleJumpToAnswer() {
+    setFocusTarget('answer');
+    if (currentAnswerRef) {
+      setSelectedDocId(currentAnswerRef.document_id);
+      setPage(currentAnswerRef.page ?? 1);
+    }
+  }
+
+  const activeDocId = currentSource?.id ?? selectedDocId;
+
   return (
     <aside className="stack" aria-label="Đối chiếu nguồn gốc">
       {sources.length === 0 && (
@@ -119,16 +300,55 @@ export default function SourcePanel({
               id="source-doc-select"
               className="select"
               value={currentSource?.id ?? ''}
-              onChange={(value) => {
-                setSelectedDocId(value);
-                setPage(1);
-              }}
+              onChange={(value) => handleUserNavigate(value, 1)}
               options={sources.map((src) => ({
                 value: src.id,
                 label: `${src.filename} (${src.kind.toUpperCase()})`,
               }))}
             />
           </div>
+
+          {hasDistinctAnswerJump && (
+            <div
+              ref={jumpBarRef}
+              className="source-jump-bar"
+              role="group"
+              aria-label="Chuyển nhanh vị trí nguồn"
+            >
+              <button
+                type="button"
+                className="source-jump-btn seg-btn"
+                aria-pressed={focusTarget === 'question'}
+                title={questionSource?.filename}
+                onClick={handleJumpToQuestion}
+              >
+                {focusTarget === 'question' && (
+                  <span className="seg-indicator" aria-hidden="true" />
+                )}
+                <span className="seg-label">
+                  {currentQuestionRef?.page != null
+                    ? `Câu hỏi (Trang ${currentQuestionRef.page})`
+                    : 'Câu hỏi'}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="source-jump-btn seg-btn"
+                aria-pressed={focusTarget === 'answer'}
+                title={answerSource?.filename}
+                onClick={handleJumpToAnswer}
+              >
+                {focusTarget === 'answer' && (
+                  <span className="seg-indicator" aria-hidden="true" />
+                )}
+                <span className="seg-label">
+                  {currentAnswerRef?.page != null
+                    ? `Đáp án (Trang ${currentAnswerRef.page})`
+                    : 'Đáp án'}
+                </span>
+              </button>
+            </div>
+          )}
 
           {currentSource?.kind === 'pdf' ? (
             <div className="stack-sm">
@@ -143,7 +363,7 @@ export default function SourcePanel({
                     type="button"
                     disabled={page <= 1}
                     aria-label="Trang trước"
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    onClick={() => handleUserNavigate(activeDocId, Math.max(1, page - 1))}
                   >
                     <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
                   </button>
@@ -158,7 +378,7 @@ export default function SourcePanel({
                         type="button"
                         aria-current={slot === page ? 'page' : undefined}
                         aria-label={`Trang ${slot}`}
-                        onClick={() => setPage(slot)}
+                        onClick={() => handleUserNavigate(activeDocId, slot)}
                       >
                         {slot === page && (
                           <span className="pagination-active-bg" aria-hidden="true" />
@@ -171,7 +391,7 @@ export default function SourcePanel({
                     type="button"
                     disabled={page >= pageCount}
                     aria-label="Trang sau"
-                    onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+                    onClick={() => handleUserNavigate(activeDocId, Math.min(pageCount, page + 1))}
                   >
                     <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
                   </button>
@@ -183,7 +403,7 @@ export default function SourcePanel({
                     className="btn btn-sm"
                     disabled={page <= 1}
                     aria-label="Trang trước"
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    onClick={() => handleUserNavigate(activeDocId, Math.max(1, page - 1))}
                   >
                     <ChevronLeft size={15} strokeWidth={1.75} aria-hidden="true" />
                     Trang trước
@@ -193,32 +413,43 @@ export default function SourcePanel({
                     type="button"
                     className="btn btn-sm"
                     aria-label="Trang sau"
-                    onClick={() => setPage((p) => p + 1)}
+                    onClick={() => handleUserNavigate(activeDocId, page + 1)}
                   >
                     Trang sau
                     <ChevronRight size={15} strokeWidth={1.75} aria-hidden="true" />
                   </button>
                 </div>
               ) : null}
-              <motion.div
-                key={`${currentSource.id}-${page}`}
-                initial={reducedMotion ? false : { opacity: 0.35 }}
-                animate={{ opacity: 1 }}
-                transition={
-                  reducedMotion
-                    ? { duration: 0 }
-                    : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
-                }
+              <div
+                className="source-page-frame"
+                style={{ aspectRatio: String(pageAspectRatio) }}
               >
-                <img
-                  src={apiUrl(`/api/v1/sources/${currentSource.id}/pages/${page}.png`)}
-                  alt={`Trang ${page} của ${currentSource.filename}`}
-                  className="source-page-img"
-                />
-              </motion.div>
+                <motion.div
+                  key={`${currentSource.id}-${page}`}
+                  initial={reducedMotion ? false : { opacity: 0.35 }}
+                  animate={{ opacity: 1 }}
+                  transition={
+                    reducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                  }
+                >
+                  <img
+                    src={apiUrl(`/api/v1/sources/${currentSource.id}/pages/${page}.png`)}
+                    alt={`Trang ${page} của ${currentSource.filename}`}
+                    className="source-page-img"
+                    onLoad={(event) => {
+                      const img = event.currentTarget;
+                      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                        setPageAspectRatio(img.naturalWidth / img.naturalHeight);
+                      }
+                    }}
+                  />
+                </motion.div>
+              </div>
             </div>
           ) : (
-            <div className="stack-sm">
+            <div ref={blockContainerRef} className="stack-sm">
               {loading && <p className="muted">Đang tải khối nguồn...</p>}
               {error && (
                 <div role="alert" className="alert">

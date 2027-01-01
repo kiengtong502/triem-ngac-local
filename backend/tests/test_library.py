@@ -329,3 +329,461 @@ def test_bank_detail_returns_chapter_question_counts_including_empty_chapter(cli
     assert detail['question_count'] == 4
     counts_by_id = {c['id']: c['question_count'] for c in detail['chapters']}
     assert counts_by_id == {ch1: 3, ch2: 1, ch3: 0}
+
+
+def test_list_questions_issue_code_any_and_specific(client):
+    bank = setup_bank(client)
+    ch1 = bank['chapters'][0]['id']
+
+    # 1) Clean question (no issues)
+    q_clean = draft(ch1, source_number='1', stem=[{'text': 'Clean question'}])
+    q_clean['correct_choice_id'] = q_clean['choices'][0]['id']
+    created_clean = add_question(client, bank, q_clean)
+    assert created_clean['issues'] == []
+
+    # 2) Question with missing_answer
+    bank = client.get(f"/api/v1/banks/{bank['id']}").json()
+    q_missing = draft(ch1, source_number='2', stem=[{'text': 'Missing answer question'}])
+    created_missing = add_question(client, bank, q_missing)
+    assert [i['code'] for i in created_missing['issues']] == ['missing_answer']
+
+    # 3) Question with format_review only
+    bank = client.get(f"/api/v1/banks/{bank['id']}").json()
+    q_format_id = str(uuid4())
+    q_format = draft(
+        ch1,
+        id=q_format_id,
+        source_number='3',
+        stem=[{'text': 'Format review question'}],
+        issues=[{'code': 'format_review', 'message': 'Check format', 'question_id': q_format_id}],
+    )
+    q_format['correct_choice_id'] = q_format['choices'][0]['id']
+    created_format = add_question(client, bank, q_format)
+    assert [i['code'] for i in created_format['issues']] == ['format_review']
+
+    # 4) Question with multiple issues (choice_count_warning + missing_answer)
+    bank = client.get(f"/api/v1/banks/{bank['id']}").json()
+    q_multi_id = str(uuid4())
+    q_multi = draft(
+        ch1,
+        id=q_multi_id,
+        source_number='4',
+        stem=[{'text': 'Multiple issues question'}],
+        issues=[{'code': 'choice_count_warning', 'message': 'Too few choices', 'question_id': q_multi_id}],
+    )
+    created_multi = add_question(client, bank, q_multi)
+    assert {i['code'] for i in created_multi['issues']} == {'choice_count_warning', 'missing_answer'}
+
+    any_resp = client.get(f"/api/v1/banks/{bank['id']}/questions?issue_code=__any__")
+    assert any_resp.status_code == 200
+    any_page = any_resp.json()
+    assert any_page['total'] == 3
+    assert [item['id'] for item in any_page['items']] == [
+        created_missing['id'],
+        created_format['id'],
+        created_multi['id'],
+    ]
+    assert created_clean['id'] not in [item['id'] for item in any_page['items']]
+
+    missing_page = client.get(f"/api/v1/banks/{bank['id']}/questions?issue_code=missing_answer").json()
+    assert missing_page['total'] == 2
+    assert [item['id'] for item in missing_page['items']] == [created_missing['id'], created_multi['id']]
+
+    format_page = client.get(f"/api/v1/banks/{bank['id']}/questions?issue_code=format_review").json()
+    assert format_page['total'] == 1
+    assert [item['id'] for item in format_page['items']] == [created_format['id']]
+
+    choice_warn_page = client.get(f"/api/v1/banks/{bank['id']}/questions?issue_code=choice_count_warning").json()
+    assert choice_warn_page['total'] == 1
+    assert [item['id'] for item in choice_warn_page['items']] == [created_multi['id']]
+
+
+def test_list_questions_issue_code_answered(client):
+    bank = setup_bank(client)
+    ch1 = bank['chapters'][0]['id']
+
+    # 1) Clean answered question (no issues)
+    q_clean = draft(ch1, source_number='1', stem=[{'text': 'Clean answered question'}])
+    q_clean['correct_choice_id'] = q_clean['choices'][0]['id']
+    created_clean = add_question(client, bank, q_clean)
+    assert created_clean['correct_choice_id'] is not None
+
+    # 2) Unanswered question (correct_choice_id is None)
+    bank = client.get(f"/api/v1/banks/{bank['id']}").json()
+    q_missing = draft(ch1, source_number='2', stem=[{'text': 'Unanswered question'}])
+    created_missing = add_question(client, bank, q_missing)
+    assert created_missing['correct_choice_id'] is None
+
+    # 3) Answered question that still has another non-answer issue
+    bank = client.get(f"/api/v1/banks/{bank['id']}").json()
+    q_format_id = str(uuid4())
+    q_format = draft(
+        ch1,
+        id=q_format_id,
+        source_number='3',
+        stem=[{'text': 'Answered format review question'}],
+        issues=[{'code': 'format_review', 'message': 'Check format', 'question_id': q_format_id}],
+    )
+    q_format['correct_choice_id'] = q_format['choices'][1]['id']
+    created_format = add_question(client, bank, q_format)
+    assert created_format['correct_choice_id'] is not None
+
+    resp = client.get(f"/api/v1/banks/{bank['id']}/questions?issue_code=__answered__")
+    assert resp.status_code == 200
+    page = resp.json()
+    assert page['total'] == 2
+    assert [item['id'] for item in page['items']] == [created_clean['id'], created_format['id']]
+    assert all(item['correct_choice_id'] is not None for item in page['items'])
+    assert created_missing['id'] not in [item['id'] for item in page['items']]
+
+
+def test_save_question_clears_review_issues_on_edit_only(client):
+    bank = setup_bank(client)
+    ch1 = bank['chapters'][0]['id']
+
+    # 1) Creating a question via POST preserves review issues and increments bank.issue_count
+    q1_id = str(uuid4())
+    q1 = draft(
+        ch1,
+        id=q1_id,
+        source_number='1',
+        stem=[{'text': 'Imported conflict question'}],
+        issues=[
+            {'code': 'answer_conflict', 'message': 'Conflicting answers', 'question_id': q1_id},
+            {'code': 'format_review', 'message': 'Check formatting', 'question_id': q1_id},
+        ],
+    )
+    q1['correct_choice_id'] = q1['choices'][0]['id']
+    created = add_question(client, bank, q1)
+    assert [i['code'] for i in created['issues']] == ['answer_conflict', 'format_review']
+    detail = client.get(f"/api/v1/banks/{bank['id']}").json()
+    assert detail['issue_count'] == 2
+
+    # 2) Editing via PUT with a valid correct_choice_id clears all review issues and decrements bank.issue_count
+    updated_resp = client.put(
+        f"/api/v1/questions/{created['id']}",
+        json={'revision': created['revision'], 'question': created},
+    )
+    assert updated_resp.status_code == 200, updated_resp.text
+    updated = updated_resp.json()
+    assert updated['issues'] == []
+    detail = client.get(f"/api/v1/banks/{bank['id']}").json()
+    assert detail['issue_count'] == 0
+
+    # 3) Editing via PUT with correct_choice_id=None clears old review issues and leaves only missing_answer
+    q2_id = str(uuid4())
+    q2 = draft(
+        ch1,
+        id=q2_id,
+        source_number='2',
+        stem=[{'text': 'Unanswered review question'}],
+        issues=[
+            {'code': 'answer_conflict', 'message': 'Conflicting answers', 'question_id': q2_id},
+            {'code': 'format_review', 'message': 'Check formatting', 'question_id': q2_id},
+        ],
+    )
+    created_q2 = add_question(client, detail, q2)
+    assert [i['code'] for i in created_q2['issues']] == ['answer_conflict', 'format_review', 'missing_answer']
+    detail = client.get(f"/api/v1/banks/{bank['id']}").json()
+    assert detail['issue_count'] == 3
+
+    created_q2['correct_choice_id'] = None
+    updated_q2_resp = client.put(
+        f"/api/v1/questions/{created_q2['id']}",
+        json={'revision': created_q2['revision'], 'question': created_q2},
+    )
+    assert updated_q2_resp.status_code == 200, updated_q2_resp.text
+    updated_q2 = updated_q2_resp.json()
+    assert [i['code'] for i in updated_q2['issues']] == ['missing_answer']
+    detail = client.get(f"/api/v1/banks/{bank['id']}").json()
+    assert detail['issue_count'] == 1
+
+
+def _seed_source_and_job(session: Session, bank_id, filename='exam.pdf', role='questions', page_count=20):
+    from uuid import UUID
+    from app.imports.models import ImportJob, SourceDocument
+
+    doc = SourceDocument(
+        id=uuid4(),
+        bank_id=UUID(str(bank_id)),
+        filename=filename,
+        role=role,
+        kind='pdf',
+        sha256=uuid4().hex,
+        size_bytes=1024,
+        storage_relpath=f'sources/{bank_id}/{uuid4().hex}.pdf',
+        page_count=page_count,
+    )
+    session.add(doc)
+    session.flush()
+    job = ImportJob(
+        id=uuid4(),
+        bank_id=UUID(str(bank_id)),
+        document_id=doc.id,
+        role=role,
+        request_id=f'req-{uuid4().hex}',
+        payload_fingerprint=uuid4().hex,
+        state='succeeded',
+    )
+    session.add(job)
+    session.flush()
+    return doc, job
+
+
+def test_answer_source_refs_from_answer_entry_on_other_page(client, session):
+    from uuid import UUID
+    from app.imports.models import AnswerEntry
+
+    bank = setup_bank(client)
+    chapter_id = bank['chapters'][0]['id']
+    doc, job = _seed_source_and_job(session, bank['id'])
+
+    q = draft(
+        chapter_id,
+        source_number='7',
+        source_refs=[{'document_id': str(doc.id), 'block_ids': ['q-7'], 'page': 2, 'bbox': None}],
+    )
+    created = add_question(client, bank, q)
+
+    session.add(
+        AnswerEntry(
+            id=uuid4(),
+            bank_id=UUID(bank['id']),
+            import_job_id=job.id,
+            document_id=doc.id,
+            chapter_hint=None,
+            source_number='7',
+            choice_label='B',
+            explanation=[],
+            source_refs=[{'document_id': str(doc.id), 'block_ids': ['ans-7'], 'page': 12, 'bbox': None}],
+        )
+    )
+    session.commit()
+
+    list_resp = client.get(f"/api/v1/banks/{bank['id']}/questions").json()
+    assert list_resp['total'] == 1
+    assert list_resp['items'][0]['answer_source_refs'] == [
+        {'document_id': str(doc.id), 'block_ids': ['ans-7'], 'page': 12, 'bbox': None}
+    ]
+
+    get_resp = client.get(f"/api/v1/questions/{created['id']}").json()
+    assert get_resp['answer_source_refs'] == [
+        {'document_id': str(doc.id), 'block_ids': ['ans-7'], 'page': 12, 'bbox': None}
+    ]
+
+
+def test_answer_source_refs_disambiguates_chapters_by_chapter_hint(client, session):
+    from uuid import UUID
+    from app.imports.models import AnswerEntry
+
+    resp = client.post('/api/v1/banks', json={'title': 'Multi-chapter bank'})
+    assert resp.status_code == 200
+    bank = resp.json()
+    bank = client.post(
+        f"/api/v1/banks/{bank['id']}/chapters",
+        json={'bank_revision': bank['revision'], 'title': 'Chương 1: Đại số'},
+    ).json()
+    bank = client.post(
+        f"/api/v1/banks/{bank['id']}/chapters",
+        json={'bank_revision': bank['revision'], 'title': 'Chương 2: Hình học'},
+    ).json()
+    ch1_id = bank['chapters'][0]['id']
+    ch2_id = bank['chapters'][1]['id']
+
+    doc, job = _seed_source_and_job(session, bank['id'], page_count=30)
+
+    q1 = add_question(
+        client,
+        bank,
+        draft(
+            ch1_id,
+            source_number='1',
+            source_refs=[{'document_id': str(doc.id), 'block_ids': ['c1-q1'], 'page': 2, 'bbox': None}],
+        ),
+    )
+    bank = client.get(f"/api/v1/banks/{bank['id']}").json()
+    q2 = add_question(
+        client,
+        bank,
+        draft(
+            ch2_id,
+            source_number='1',
+            source_refs=[{'document_id': str(doc.id), 'block_ids': ['c2-q1'], 'page': 11, 'bbox': None}],
+        ),
+    )
+
+    session.add_all([
+        AnswerEntry(
+            id=uuid4(),
+            bank_id=UUID(bank['id']),
+            import_job_id=job.id,
+            document_id=doc.id,
+            chapter_hint='Chương 1',
+            source_number='1',
+            choice_label='A',
+            explanation=[],
+            source_refs=[{'document_id': str(doc.id), 'block_ids': ['c1-ans1'], 'page': 9, 'bbox': None}],
+        ),
+        AnswerEntry(
+            id=uuid4(),
+            bank_id=UUID(bank['id']),
+            import_job_id=job.id,
+            document_id=doc.id,
+            chapter_hint='Chương 2',
+            source_number='1',
+            choice_label='C',
+            explanation=[],
+            source_refs=[{'document_id': str(doc.id), 'block_ids': ['c2-ans1'], 'page': 22, 'bbox': None}],
+        ),
+    ])
+    session.commit()
+
+    items = client.get(f"/api/v1/banks/{bank['id']}/questions").json()['items']
+    by_id = {item['id']: item for item in items}
+    assert by_id[q1['id']]['answer_source_refs'][0]['page'] == 9
+    assert by_id[q1['id']]['answer_source_refs'][0]['block_ids'] == ['c1-ans1']
+    assert by_id[q2['id']]['answer_source_refs'][0]['page'] == 22
+    assert by_id[q2['id']]['answer_source_refs'][0]['block_ids'] == ['c2-ans1']
+
+
+def test_answer_source_refs_from_answer_evidence(client, session):
+    bank = setup_bank(client)
+    chapter_id = bank['chapters'][0]['id']
+    doc, _ = _seed_source_and_job(session, bank['id'])
+    ans_doc, _ = _seed_source_and_job(session, bank['id'], filename='answers.pdf', role='answer_key', page_count=5)
+    session.commit()
+
+    ev_ref = {'document_id': str(ans_doc.id), 'block_ids': ['ev-1'], 'page': 3, 'bbox': None}
+    q = draft(
+        chapter_id,
+        source_number='4',
+        source_refs=[{'document_id': str(doc.id), 'block_ids': ['q-4'], 'page': 1, 'bbox': None}],
+        answer_evidence=[
+            {'code': 'answer_key', 'message': 'Đáp án: A', 'source_refs': [ev_ref, ev_ref]},
+        ],
+    )
+    created = add_question(client, bank, q)
+    assert created['answer_source_refs'] == [ev_ref]
+
+    listed = client.get(f"/api/v1/banks/{bank['id']}/questions").json()['items']
+    assert listed[0]['answer_source_refs'] == [ev_ref]
+
+
+def test_source_page_links_maps_chapters_and_answer_pages(client, session):
+    from uuid import UUID
+    from app.imports.models import AnswerEntry
+
+    resp = client.post('/api/v1/banks', json={'title': 'Multi-chapter page links'})
+    assert resp.status_code == 200
+    bank = resp.json()
+    bank = client.post(
+        f"/api/v1/banks/{bank['id']}/chapters",
+        json={'bank_revision': bank['revision'], 'title': 'Chương 1: Đại số'},
+    ).json()
+    bank = client.post(
+        f"/api/v1/banks/{bank['id']}/chapters",
+        json={'bank_revision': bank['revision'], 'title': 'Chương 2: Hình học'},
+    ).json()
+    ch1_id = bank['chapters'][0]['id']
+    ch2_id = bank['chapters'][1]['id']
+
+    doc, job = _seed_source_and_job(session, bank['id'], page_count=120)
+
+    # Chương 1: trang 21 -> đáp án trang 51; trang 25 -> đáp án cùng trang (không đưa vào page_to_answer)
+    add_question(
+        client,
+        bank,
+        draft(
+            ch1_id,
+            source_number='1',
+            source_refs=[{'document_id': str(doc.id), 'block_ids': ['c1-q1'], 'page': 21, 'bbox': None}],
+        ),
+    )
+    bank = client.get(f"/api/v1/banks/{bank['id']}").json()
+    add_question(
+        client,
+        bank,
+        draft(
+            ch1_id,
+            source_number='2',
+            source_refs=[{'document_id': str(doc.id), 'block_ids': ['c1-q2'], 'page': 25, 'bbox': None}],
+            answer_evidence=[
+                {
+                    'code': 'inline_answer',
+                    'message': 'Đáp án: B',
+                    'source_refs': [{'document_id': str(doc.id), 'block_ids': ['c1-q2-ans'], 'page': 25, 'bbox': None}],
+                }
+            ],
+        ),
+    )
+    bank = client.get(f"/api/v1/banks/{bank['id']}").json()
+    # Chương 2: trang 53 -> đáp án trang 113
+    add_question(
+        client,
+        bank,
+        draft(
+            ch2_id,
+            source_number='1',
+            source_refs=[{'document_id': str(doc.id), 'block_ids': ['c2-q1'], 'page': 53, 'bbox': None}],
+        ),
+    )
+
+    session.add_all([
+        AnswerEntry(
+            id=uuid4(),
+            bank_id=UUID(bank['id']),
+            import_job_id=job.id,
+            document_id=doc.id,
+            chapter_hint='Chương 1',
+            source_number='1',
+            choice_label='A',
+            explanation=[],
+            source_refs=[{'document_id': str(doc.id), 'block_ids': ['c1-ans1'], 'page': 51, 'bbox': None}],
+        ),
+        AnswerEntry(
+            id=uuid4(),
+            bank_id=UUID(bank['id']),
+            import_job_id=job.id,
+            document_id=doc.id,
+            chapter_hint='Chương 1',
+            source_number='2',
+            choice_label='B',
+            explanation=[],
+            source_refs=[{'document_id': str(doc.id), 'block_ids': ['c1-q2-ans'], 'page': 25, 'bbox': None}],
+        ),
+        AnswerEntry(
+            id=uuid4(),
+            bank_id=UUID(bank['id']),
+            import_job_id=job.id,
+            document_id=doc.id,
+            chapter_hint='Chương 2',
+            source_number='1',
+            choice_label='C',
+            explanation=[],
+            source_refs=[{'document_id': str(doc.id), 'block_ids': ['c2-ans1'], 'page': 113, 'bbox': None}],
+        ),
+        # Trang tiếp theo của bảng đáp án Chương 2 (trang 114)
+        AnswerEntry(
+            id=uuid4(),
+            bank_id=UUID(bank['id']),
+            import_job_id=job.id,
+            document_id=doc.id,
+            chapter_hint='Chương 2',
+            source_number='40',
+            choice_label='D',
+            explanation=[],
+            source_refs=[{'document_id': str(doc.id), 'block_ids': ['c2-ans40'], 'page': 114, 'bbox': None}],
+        ),
+    ])
+    session.commit()
+
+    links_resp = client.get(f"/api/v1/banks/{bank['id']}/source-page-links")
+    assert links_resp.status_code == 200
+    data = links_resp.json()
+
+    assert data['page_to_answer'] == {
+        f'{doc.id}:21': {'document_id': str(doc.id), 'block_ids': ['c1-ans1'], 'page': 51, 'bbox': None},
+        f'{doc.id}:53': {'document_id': str(doc.id), 'block_ids': ['c2-ans1'], 'page': 113, 'bbox': None},
+    }
+    assert f'{doc.id}:25' not in data['page_to_answer']
+    assert data['answer_pages'] == [f'{doc.id}:51', f'{doc.id}:113', f'{doc.id}:114']

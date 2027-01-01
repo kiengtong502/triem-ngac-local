@@ -61,24 +61,16 @@ function prefersReducedMotion(): boolean {
 }
 
 export function buildPageSlots(current: number, total: number): Array<number | '…'> {
-  if (total <= 5) {
+  if (total <= 7) {
     return Array.from({ length: total }, (_, idx) => idx + 1);
   }
-  const start = Math.max(2, current - 1);
-  const end = Math.min(total - 1, current + 1);
-  const slots: Array<number | '…'> = [1];
-
-  if (start > 2) {
-    slots.push('…');
+  if (current <= 4) {
+    return [1, 2, 3, 4, 5, '…', total];
   }
-  for (let page = start; page <= end; page += 1) {
-    slots.push(page);
+  if (current >= total - 3) {
+    return [1, '…', total - 4, total - 3, total - 2, total - 1, total];
   }
-  if (end < total - 1) {
-    slots.push('…');
-  }
-  slots.push(total);
-  return slots;
+  return [1, '…', current - 1, current, current + 1, '…', total];
 }
 
 export default function BankList({ onBanksLoaded }: BankListProps) {
@@ -888,11 +880,12 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
 
               <div className="bank-meta">
                 <span className="meta tabular">
-                  <span className="bank-meta-count">{bank.question_count} câu hỏi</span> · phiên bản {bank.revision}
+                  <span className="bank-meta-count">{bank.question_count} câu hỏi</span>
                 </span>
                 {bank.issue_count > 0 && (
-                  <span
-                    className="badge badge-warn tabular bank-issue-badge"
+                  <Link
+                    to={`/banks/${bank.id}?issue=__any__`}
+                    className="badge badge-warn tabular bank-issue-badge bank-issue-link"
                     title={`${bank.issue_count} cần kiểm tra`}
                     aria-label={`${bank.issue_count} cần kiểm tra`}
                   >
@@ -901,7 +894,7 @@ export default function BankList({ onBanksLoaded }: BankListProps) {
                       {bank.issue_count}
                       <span className="bank-issue-label"> cần kiểm tra</span>
                     </span>
-                  </span>
+                  </Link>
                 )}
               </div>
 

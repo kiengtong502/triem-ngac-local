@@ -1,3 +1,6 @@
+import re
+import unicodedata
+from collections import defaultdict
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -5,9 +8,9 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, joinedload
 
 from app.db import acquire_write_lock, is_sqlite_session
-from app.imports.schemas import ChapterDraft, ChoiceDraft, Issue, QuestionDraft
+from app.imports.schemas import ChapterDraft, ChoiceDraft, Issue, QuestionDraft, SourceRef
 from .models import Bank, Chapter, Choice, Question
-from .schemas import BankDetail, BankSummary, QuestionPage
+from .schemas import BankDetail, BankSummary, QuestionPage, SourcePageLinks
 
 
 def fail(status: int, code: str, message: str):
@@ -241,11 +244,259 @@ def _bank_positions_subquery(bank_id: UUID):
     )
 
 
-def question_draft(q: Question, bank_position: int | None = None) -> QuestionDraft:
+_CHAPTER_NUM_RE = re.compile(r'\b(?:chuong|chapter|phan|part)\s+(\d+)\b')
+_CHAPTER_HEAD_RE = re.compile(r'^(chuong|chapter|phan|part)\s+(nhap mon|mo dau|\d+|[ivxlcdm]+)\b')
+
+
+def _normalize_hint(value: str | None) -> str:
+    if not value:
+        return ''
+    folded = ''.join(
+        ch for ch in unicodedata.normalize('NFD', value.casefold().replace('đ', 'd'))
+        if not unicodedata.combining(ch)
+    )
+    return ' '.join(folded.split())
+
+
+def _extract_chapter_number(norm: str) -> int | None:
+    match = _CHAPTER_NUM_RE.search(norm)
+    if match:
+        return int(match.group(1))
+    if norm.isdigit():
+        return int(norm)
+    return None
+
+
+def _chapter_hint_score(hint: str | None, chapter: Chapter | None) -> int:
+    hint_norm = _normalize_hint(hint)
+    if not hint_norm:
+        return 3
+    if chapter is None:
+        return 4
+    title_norm = _normalize_hint(chapter.title)
+    if hint_norm == title_norm:
+        return 0
+    groups = {'chuong': 'chapter', 'chapter': 'chapter', 'phan': 'part', 'part': 'part'}
+    h_head = _CHAPTER_HEAD_RE.match(hint_norm)
+    t_head = _CHAPTER_HEAD_RE.match(title_norm)
+    if h_head and t_head and groups[h_head[1]] == groups[t_head[1]]:
+        return 0 if h_head[2] == t_head[2] else 4
+    hint_num = _extract_chapter_number(hint_norm)
+    title_num = _extract_chapter_number(title_norm)
+    if hint_num is not None and title_num is not None:
+        return 1 if hint_num == title_num else 4
+    if title_norm and (hint_norm in title_norm or title_norm in hint_norm):
+        return 1
+    if hint_num is not None and hint_num == chapter.order + 1:
+        return 2
+    return 4
+
+
+def _dedupe_source_refs(refs: list[SourceRef]) -> list[SourceRef]:
+    seen: set[tuple[UUID, int | None, tuple[str, ...]]] = set()
+    result: list[SourceRef] = []
+    for ref in refs:
+        key = (ref.document_id, ref.page, tuple(ref.block_ids))
+        if key not in seen:
+            seen.add(key)
+            result.append(ref)
+    return result
+
+
+def _parse_source_refs(raw_refs) -> list[SourceRef]:
+    parsed: list[SourceRef] = []
+    for item in raw_refs or []:
+        if isinstance(item, SourceRef):
+            parsed.append(item)
+        elif isinstance(item, dict):
+            try:
+                parsed.append(SourceRef.model_validate(item))
+            except Exception:
+                continue
+    return _dedupe_source_refs(parsed)
+
+
+def _evidence_source_refs(q: Question) -> list[SourceRef]:
+    refs: list[SourceRef] = []
+    for item in q.answer_evidence or []:
+        raw = item.get('source_refs') if isinstance(item, dict) else getattr(item, 'source_refs', None)
+        if raw:
+            refs.extend(_parse_source_refs(raw))
+    return _dedupe_source_refs(refs)
+
+
+def _same_doc_and_page(ref: SourceRef, q_ref: SourceRef | None) -> bool:
+    if q_ref is None:
+        return False
+    return ref.document_id == q_ref.document_id and ref.page == q_ref.page
+
+
+def _entry_rank(
+    entry_hint: str | None,
+    entry_refs: list[SourceRef],
+    chapter: Chapter | None,
+    q_ref: SourceRef | None,
+) -> tuple[int, int, int]:
+    chapter_score = _chapter_hint_score(entry_hint, chapter)
+    first_ref = entry_refs[0]
+    q_doc_id = q_ref.document_id if q_ref is not None else None
+    q_page = q_ref.page if q_ref is not None else None
+    e_doc_id = first_ref.document_id
+    e_page = first_ref.page
+    if q_doc_id is not None and e_doc_id == q_doc_id:
+        if q_page is not None and e_page is not None and e_page > q_page:
+            return (chapter_score, 0, e_page - q_page)
+        return (chapter_score, 1, abs((e_page or 0) - (q_page or 0)))
+    return (chapter_score, 2, e_page or 0)
+
+
+def _resolve_answer_source_refs(
+    session: Session,
+    bank_id: UUID,
+    questions: list[Question],
+) -> dict[UUID, list[SourceRef]]:
+    if not questions:
+        return {}
+
+    resolved: dict[UUID, list[SourceRef]] = {}
+    q_primary_refs: dict[UUID, SourceRef | None] = {}
+    lookup_questions: list[tuple[Question, str]] = []
+
+    for q in questions:
+        evidence_refs = _evidence_source_refs(q)
+        resolved[q.id] = evidence_refs
+        q_refs = _parse_source_refs(q.source_refs)
+        q_ref = q_refs[0] if q_refs else None
+        q_primary_refs[q.id] = q_ref
+        source_num = (q.source_number or '').strip()
+        if source_num and (not evidence_refs or all(_same_doc_and_page(r, q_ref) for r in evidence_refs)):
+            lookup_questions.append((q, source_num))
+
+    if not lookup_questions:
+        return resolved
+
+    from app.imports.models import AnswerEntry
+
+    entries_by_num: dict[str, list[tuple[AnswerEntry, list[SourceRef]]]] = defaultdict(list)
+    for entry in session.scalars(select(AnswerEntry).where(AnswerEntry.bank_id == bank_id)):
+        key = (entry.source_number or '').strip()
+        if not key:
+            continue
+        refs = _parse_source_refs(entry.source_refs)
+        if refs:
+            entries_by_num[key].append((entry, refs))
+
+    if not entries_by_num:
+        return resolved
+
+    chapters_by_id = {
+        chapter.id: chapter
+        for chapter in session.scalars(select(Chapter).where(Chapter.bank_id == bank_id))
+    }
+
+    for q, source_num in lookup_questions:
+        candidates = entries_by_num.get(source_num)
+        if not candidates:
+            continue
+        q_ref = q_primary_refs[q.id]
+        chapter = chapters_by_id.get(q.chapter_id)
+        evidence_refs = resolved[q.id]
+
+        if evidence_refs:
+            distinct_candidates = [
+                (entry, refs)
+                for entry, refs in candidates
+                if any(not _same_doc_and_page(r, q_ref) for r in refs)
+            ]
+            if not distinct_candidates:
+                continue
+            _, best_refs = min(
+                distinct_candidates,
+                key=lambda item: _entry_rank(item[0].chapter_hint, item[1], chapter, q_ref),
+            )
+            resolved[q.id] = _dedupe_source_refs([*best_refs, *evidence_refs])
+        else:
+            _, best_refs = min(
+                candidates,
+                key=lambda item: _entry_rank(item[0].chapter_hint, item[1], chapter, q_ref),
+            )
+            resolved[q.id] = best_refs
+
+    return resolved
+
+
+def get_source_page_links(session: Session, bank_id: UUID) -> SourcePageLinks:
+    require(session, Bank, bank_id)
+    questions = list(
+        session.scalars(
+            select(Question)
+            .join(Chapter, Question.chapter_id == Chapter.id)
+            .where(Question.bank_id == bank_id)
+            .order_by(Chapter.order, Chapter.id, Question.order, Question.id)
+        )
+    )
+    answer_map = _resolve_answer_source_refs(session, bank_id, questions)
+
+    page_to_answer: dict[str, SourceRef] = {}
+    answer_pages: list[str] = []
+    answer_pages_seen: set[str] = set()
+    all_question_pages: set[tuple[UUID, int]] = set()
+    question_pages_by_num: dict[str, set[tuple[UUID, int]]] = defaultdict(set)
+
+    def add_answer_page(ref: SourceRef) -> None:
+        if ref.page is None:
+            return
+        key = f'{ref.document_id}:{ref.page}'
+        if key not in answer_pages_seen:
+            answer_pages_seen.add(key)
+            answer_pages.append(key)
+
+    for q in questions:
+        q_refs = _parse_source_refs(q.source_refs)
+        q_ref = q_refs[0] if q_refs else None
+        if q_ref is not None and q_ref.page is not None:
+            page_pair = (q_ref.document_id, q_ref.page)
+            all_question_pages.add(page_pair)
+            source_num = (q.source_number or '').strip()
+            if source_num:
+                question_pages_by_num[source_num].add(page_pair)
+
+        a_refs = answer_map.get(q.id, [])
+        distinct_a_refs = [r for r in a_refs if not _same_doc_and_page(r, q_ref)]
+        if q_ref is not None and q_ref.page is not None and distinct_a_refs:
+            q_key = f'{q_ref.document_id}:{q_ref.page}'
+            if q_key not in page_to_answer:
+                page_to_answer[q_key] = distinct_a_refs[0]
+
+        for r in distinct_a_refs:
+            add_answer_page(r)
+
+    from app.imports.models import AnswerEntry
+
+    for entry in session.scalars(select(AnswerEntry).where(AnswerEntry.bank_id == bank_id)):
+        num = (entry.source_number or '').strip()
+        same_num_q_pages = question_pages_by_num.get(num, set()) if num else set()
+        for r in _parse_source_refs(entry.source_refs):
+            if r.page is None:
+                continue
+            page_pair = (r.document_id, r.page)
+            if page_pair in same_num_q_pages or page_pair in all_question_pages:
+                continue
+            add_answer_page(r)
+
+    return SourcePageLinks(page_to_answer=page_to_answer, answer_pages=answer_pages)
+
+
+def question_draft(
+    q: Question,
+    bank_position: int | None = None,
+    answer_source_refs: list[SourceRef] | None = None,
+) -> QuestionDraft:
     return QuestionDraft(id=q.id, chapter_id=q.chapter_id, source_number=q.source_number, bank_position=bank_position,
                          stem=q.stem, stem_images=q.stem_images or [],
                          choices=[ChoiceDraft(id=c.id, content=c.content, images=c.images or [], source_refs=c.source_refs) for c in q.choices],
                          correct_choice_id=q.correct_choice_id, explanation=q.explanation, source_refs=q.source_refs,
+                         answer_source_refs=answer_source_refs or [],
                          answer_evidence=q.answer_evidence, issues=q.issues, revision=q.revision,
                          choice_format_decisions=q.choice_format_decisions)
 
@@ -263,7 +514,12 @@ def get_question(session: Session, question_id: UUID, bank_id: UUID) -> Question
     if row is None:
         fail(404, 'not_found', 'Resource not found')
     question, bank_position = row
-    return question_draft(question, bank_position=bank_position)
+    answer_refs_map = _resolve_answer_source_refs(session, bank_id, [question])
+    return question_draft(
+        question,
+        bank_position=bank_position,
+        answer_source_refs=answer_refs_map.get(question.id),
+    )
 
 
 def list_questions(session: Session, bank_id: UUID, chapter_id: UUID | None, issue_code: str | None, offset: int, limit: int) -> QuestionPage:
@@ -278,7 +534,14 @@ def list_questions(session: Session, bank_id: UUID, chapter_id: UUID | None, iss
     if chapter_id is not None:
         query = query.where(Question.chapter_id == chapter_id)
     if issue_code is not None:
-        if is_sqlite_session(session):
+        if issue_code == '__any__':
+            if is_sqlite_session(session):
+                query = query.where(text("json_array_length(questions.issues) > 0"))
+            else:
+                query = query.where(text("json_array_length(questions.issues::json) > 0"))
+        elif issue_code == '__answered__':
+            query = query.where(Question.correct_choice_id.is_not(None))
+        elif is_sqlite_session(session):
             query = query.where(
                 text("EXISTS (SELECT 1 FROM json_each(questions.issues) WHERE json_extract(value, '$.code') = :issue_code)")
                 .bindparams(issue_code=issue_code)
@@ -297,10 +560,17 @@ def list_questions(session: Session, bank_id: UUID, chapter_id: UUID | None, iss
         .execution_options(populate_existing=True)
     )
     rows = session.execute(page).unique().all()
-    return QuestionPage(items=[question_draft(q, bank_position=pos) for q, pos in rows], total=total)
+    answer_refs_map = _resolve_answer_source_refs(session, bank_id, [q for q, _ in rows])
+    return QuestionPage(
+        items=[
+            question_draft(q, bank_position=pos, answer_source_refs=answer_refs_map.get(q.id))
+            for q, pos in rows
+        ],
+        total=total,
+    )
 
 
-def validate_draft(session: Session, bank_id: UUID, draft: QuestionDraft, old: Question | None, replacing: set[UUID] | None = None, *, images_checked=False) -> QuestionDraft:
+def validate_draft(session: Session, bank_id: UUID, draft: QuestionDraft, old: Question | None, replacing: set[UUID] | None = None, *, images_checked=False, clear_review_issues: bool = False) -> QuestionDraft:
     if not images_checked:
         from .image_assets import validate_image_refs
         validate_image_refs(session, bank_id, [draft])
@@ -321,7 +591,7 @@ def validate_draft(session: Session, bank_id: UUID, draft: QuestionDraft, old: Q
             answer = None
         else:
             fail(422, 'invalid_answer', 'Answer must belong to the question choices')
-    issues = [i for i in draft.issues if i.code != 'missing_answer']
+    issues = [] if clear_review_issues else [i for i in draft.issues if i.code != 'missing_answer']
     if answer is None:
         issues.append(Issue(code='missing_answer', message='Question has no answer', question_id=draft.id))
     return draft.model_copy(update={'correct_choice_id': answer, 'issues': issues})
@@ -368,7 +638,7 @@ def save_question(session: Session, bank_id: UUID, draft: QuestionDraft, expecte
     else:
         old = require_in_bank(session, Question, draft.id, bank_id)
         check_revision(old.revision, expected_revision)
-    validated = validate_draft(session, bank_id, draft, old)
+    validated = validate_draft(session, bank_id, draft, old, clear_review_issues=(old is not None))
     previous_chapter = old.chapter_id if old is not None else None
     destination = ordered_questions(session, draft.chapter_id) if old is None or previous_chapter != draft.chapter_id else []
     write_question(session, bank_id, validated, old)

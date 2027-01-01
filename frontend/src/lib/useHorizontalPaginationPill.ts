@@ -15,10 +15,11 @@ const DEFAULT_ACTIVE_SELECTOR = "button[aria-current='page']";
 const DEFAULT_PILL_SELECTOR = '.pagination-active-bg';
 const SLIDE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
-function measureRect(el: HTMLElement): PillRect {
+function measureRect(el: HTMLElement, nav: HTMLElement): PillRect {
   const rect = el.getBoundingClientRect();
+  const navRect = nav.getBoundingClientRect();
   if (rect.width > 0) {
-    return { left: rect.left, width: rect.width };
+    return { left: rect.left - navRect.left, width: rect.width };
   }
   return { left: el.offsetLeft, width: el.offsetWidth };
 }
@@ -47,7 +48,7 @@ function measurePaginationSlots(nav: HTMLElement, activeBtn: HTMLElement) {
       }
     }
     if (!key) return;
-    slots.set(key, measureRect(el));
+    slots.set(key, measureRect(el, nav));
     elements.set(key, el);
   });
 
@@ -87,7 +88,7 @@ export function useHorizontalPaginationPill(
     const prevKey = prevKeyRef.current;
     const keyChanged = prevKey !== null && prevKey !== activeKey;
 
-    // Cancel any in-flight animations before reading viewport rects so FLIP measures resting layout.
+    // Cancel any in-flight animations before reading container-relative rects so FLIP measures resting layout.
     if (keyChanged && !prefersReduced) {
       if (animateSlots) {
         Array.from(nav.children).forEach((child) => {
@@ -97,7 +98,7 @@ export function useHorizontalPaginationPill(
       cancelAnimations(pill);
     }
 
-    const { left, width } = measureRect(activeBtn);
+    const { left, width } = measureRect(activeBtn, nav);
     const measured = animateSlots ? measurePaginationSlots(nav, activeBtn) : null;
     const nextNum = Number(activeKey);
     const prevNum = prevKey !== null ? Number(prevKey) : NaN;
@@ -171,7 +172,7 @@ export function useHorizontalPaginationPill(
     const nav = navRef.current;
     const activeBtn = nav?.querySelector<HTMLElement>(activeSelector);
     if (nav && activeBtn) {
-      prevRef.current = measureRect(activeBtn);
+      prevRef.current = measureRect(activeBtn, nav);
       prevKeyRef.current = activeKey;
       if (animateSlots) {
         prevSlotsRef.current = measurePaginationSlots(nav, activeBtn).slots;

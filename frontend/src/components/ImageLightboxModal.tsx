@@ -60,8 +60,12 @@ export default function ImageLightboxModal({
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const suppressContextMenuRef = useRef(false);
+  const contextMenuResetTimerRef = useRef<number | null>(null);
+  const cleanupPanListenersRef = useRef<(() => void) | null>(null);
   const reducedMotion = useReducedMotion();
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
+  const [isPanning, setIsPanning] = useState(false);
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: 0,
@@ -146,6 +150,25 @@ export default function ImageLightboxModal({
     return () => el.removeEventListener('wheel', onWheel);
   }, [zoomIn, zoomOut]);
 
+  const clearContextMenuResetTimer = useCallback(() => {
+    if (contextMenuResetTimerRef.current !== null) {
+      window.clearTimeout(contextMenuResetTimerRef.current);
+      contextMenuResetTimerRef.current = null;
+    }
+  }, []);
+
+  const stopActivePan = useCallback(() => {
+    cleanupPanListenersRef.current?.();
+    cleanupPanListenersRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopActivePan();
+      clearContextMenuResetTimer();
+    };
+  }, [stopActivePan, clearContextMenuResetTimer]);
+
   const handleLoad = (event: SyntheticEvent<HTMLImageElement>) => {
     const img = event.currentTarget;
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -154,9 +177,77 @@ export default function ImageLightboxModal({
   };
 
   const handleScrimMouseDown = (event: ReactMouseEvent<HTMLElement>) => {
-    if (event.target === event.currentTarget) {
+    if (event.button === 0 && event.target === event.currentTarget) {
       onClose();
     }
+  };
+
+  const handleStageMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.button === 0) {
+      handleScrimMouseDown(event);
+      return;
+    }
+    if (event.button !== 2) return;
+
+    const stage = stageRef.current;
+    if (!stage) return;
+    if (stage.scrollWidth <= stage.clientWidth && stage.scrollHeight <= stage.clientHeight) {
+      return;
+    }
+
+    stopActivePan();
+    clearContextMenuResetTimer();
+    suppressContextMenuRef.current = false;
+    setIsPanning(false);
+
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startScrollLeft = stage.scrollLeft;
+    const startScrollTop = stage.scrollTop;
+    let moved = false;
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      if (!moved && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) {
+        moved = true;
+        setIsPanning(true);
+      }
+      if (moved) {
+        stage.scrollLeft = startScrollLeft - dx;
+        stage.scrollTop = startScrollTop - dy;
+      }
+    };
+
+    const removeListeners = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    const onMouseUp = () => {
+      removeListeners();
+      cleanupPanListenersRef.current = null;
+      setIsPanning(false);
+      if (moved) {
+        suppressContextMenuRef.current = true;
+        clearContextMenuResetTimer();
+        contextMenuResetTimerRef.current = window.setTimeout(() => {
+          suppressContextMenuRef.current = false;
+          contextMenuResetTimerRef.current = null;
+        }, 0);
+      }
+    };
+
+    cleanupPanListenersRef.current = removeListeners;
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
+
+  const handleStageContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!suppressContextMenuRef.current) return;
+    event.preventDefault();
+    suppressContextMenuRef.current = false;
+    clearContextMenuResetTimer();
   };
 
   const baseSize =
@@ -222,8 +313,9 @@ export default function ImageLightboxModal({
 
       <div
         ref={stageRef}
-        className="image-lightbox-stage"
-        onMouseDown={handleScrimMouseDown}
+        className={isPanning ? 'image-lightbox-stage is-panning' : 'image-lightbox-stage'}
+        onMouseDown={handleStageMouseDown}
+        onContextMenu={handleStageContextMenu}
       >
         <motion.div
           className="image-lightbox-canvas"
@@ -236,10 +328,13 @@ export default function ImageLightboxModal({
             src={src}
             alt={alt}
             data-zoom={zoom}
+            draggable={false}
             title={
               zoom === DEFAULT_ZOOM
                 ? 'Nhấp đúp để phóng to 200%'
-                : 'Nhấp đúp để về vừa khung'
+                : zoom > DEFAULT_ZOOM
+                  ? 'Nhấp đúp để về vừa khung · Giữ chuột phải để kéo di chuyển'
+                  : 'Nhấp đúp để về vừa khung'
             }
             style={imgStyle}
             onLoad={handleLoad}

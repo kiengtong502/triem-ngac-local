@@ -57,7 +57,10 @@ for (const kind of ['stem', 'choice', 'image-only choice'] as const) {
     expect(within(group).getByLabelText('Mô tả ảnh 1')).toHaveValue(ref.alt);
     expect(within(group).getByAltText(ref.alt)).toHaveAttribute('src', `/api/v1/images/${ref.asset_id}`);
     if (kind === 'image-only choice') expect(screen.getByLabelText('Nội dung lựa chọn 1')).toHaveValue('');
-    expect(screen.getByText('Phiên bản 2')).toBeInTheDocument();
+    const editor = screen.getByRole('region', { name: 'Trình biên tập câu hỏi' });
+    expect(within(editor).getByRole('heading', { level: 3, name: 'Chỉnh sửa Câu 1' })).toBeInTheDocument();
+    expect(screen.getByText('Chưa lưu')).toBeInTheDocument();
+    expect(screen.queryByText('Phiên bản 2')).not.toBeInTheDocument();
   });
 }
 

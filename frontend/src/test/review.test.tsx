@@ -921,14 +921,16 @@ describe('ReviewWorkspace & QuestionEditor', () => {
     const nav = await screen.findByRole('navigation', { name: 'Phân trang câu hỏi' });
     expect(within(nav).getByRole('button', { name: 'Trang 1' })).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('button', { name: 'Trang 2' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Trang 5' })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: 'Trang 24' })).toBeInTheDocument();
-    expect(within(nav).queryByRole('button', { name: 'Trang 3' })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole('button', { name: 'Trang 6' })).not.toBeInTheDocument();
     expect(nav.querySelectorAll('span.dots')).toHaveLength(1);
 
     fireEvent.click(within(nav).getByRole('button', { name: 'Trang 24' }));
     await waitFor(() =>
       expect(within(nav).getByRole('button', { name: 'Trang 24' })).toHaveAttribute('aria-current', 'page'),
     );
+    expect(within(nav).getByRole('button', { name: 'Trang 20' })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: 'Trang 23' })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: 'Trang 1' })).toBeInTheDocument();
     expect(within(nav).queryByRole('button', { name: 'Trang 2' })).not.toBeInTheDocument();
@@ -1162,5 +1164,339 @@ describe('ReviewWorkspace & QuestionEditor', () => {
     const chOptions = within(chListbox).getAllByRole('option');
     expect(chOptions[0]).toHaveTextContent('Đi tới Câu 1 · Trang 1');
     expect(chOptions[0]).toHaveTextContent('Câu đầu chương đạo hàm');
+  });
+
+  test('syncs ?issue=__any__ query param, header issue pill toggle, and #issue-filter dropdown', async () => {
+    const bank: BankDetail = {
+      ...makeBank(),
+      question_count: 3,
+      issue_count: 2,
+    };
+    const qClean: QuestionDraft = {
+      ...makeQuestion(),
+      id: 'q-clean',
+      source_number: '1',
+      bank_position: 1,
+      stem: [{ text: 'Câu sạch hoàn chỉnh', bold: false, underline: false }],
+      issues: [],
+    };
+    const qMissing: QuestionDraft = {
+      ...makeQuestion(),
+      id: 'q-missing',
+      source_number: '2',
+      bank_position: 2,
+      stem: [{ text: 'Câu chưa có đáp án', bold: false, underline: false }],
+      correct_choice_id: null,
+      issues: [{ code: 'missing_answer', message: 'Question has no answer', question_id: 'q-missing' }],
+    };
+    const qFormat: QuestionDraft = {
+      ...makeQuestion(),
+      id: 'q-format',
+      source_number: '3',
+      bank_position: 3,
+      stem: [{ text: 'Câu cần kiểm tra định dạng', bold: false, underline: false }],
+      issues: [{ code: 'format_review', message: 'Check format', question_id: 'q-format' }],
+    };
+    const allQuestions = [qClean, qMissing, qFormat];
+    const requestedIssueCodes: Array<string | null> = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+          return new Response(JSON.stringify(bank), { status: 200 });
+        }
+        if (url.pathname.endsWith(`/api/v1/banks/${BANK_ID}/questions`)) {
+          const issueCode = url.searchParams.get('issue_code');
+          requestedIssueCodes.push(issueCode);
+          const filtered =
+            issueCode === '__any__'
+              ? allQuestions.filter((q) => (q.issues ?? []).length > 0)
+              : issueCode
+                ? allQuestions.filter((q) => (q.issues ?? []).some((i) => i.code === issueCode))
+                : allQuestions;
+          return new Response(JSON.stringify({ items: filtered, total: filtered.length }), {
+            status: 200,
+          });
+        }
+        return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
+      }),
+    );
+
+    function LocationProbe() {
+      const location = useLocation();
+      return <output data-testid="location-search">{location.search}</output>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}?issue=__any__`]}>
+        <Routes>
+          <Route
+            path="/banks/:bankId"
+            element={
+              <>
+                <ReviewWorkspace />
+                <LocationProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    // 1) Initial load with ?issue=__any__ fetches issue_code=__any__, shows only issue questions,
+    // syncs #issue-filter and activates header pill.
+    expect(await screen.findByText('Câu chưa có đáp án')).toBeInTheDocument();
+    expect(screen.getByText('Câu cần kiểm tra định dạng')).toBeInTheDocument();
+    expect(screen.queryByText('Câu sạch hoàn chỉnh')).not.toBeInTheDocument();
+    expect(requestedIssueCodes).toContain('__any__');
+
+    const issueSelect = screen.getByRole('combobox', { name: 'Lọc theo lỗi cần kiểm tra' });
+    expect(issueSelect).toHaveTextContent('Tất cả câu cần kiểm tra');
+
+    const headerPill = screen.getByRole('button', { name: '2 câu cần kiểm tra' });
+    expect(headerPill).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('location-search')).toHaveTextContent('?issue=__any__');
+    // No duplicate plain-text issue count in header
+    expect(screen.getAllByText(/2 câu cần kiểm tra/)).toHaveLength(1);
+
+    // 2) Clicking header pill while active clears filter and removes ?issue param
+    fireEvent.click(headerPill);
+    expect(await screen.findByText('Câu sạch hoàn chỉnh')).toBeInTheDocument();
+    expect(headerPill).toHaveAttribute('aria-pressed', 'false');
+    expect(issueSelect).toHaveTextContent('Tất cả câu hỏi');
+    expect(screen.getByTestId('location-search')).toHaveTextContent('');
+
+    // 3) Switch to another tab, then click header pill -> switches back to questions tab and filters __any__
+    fireEvent.click(screen.getByRole('tab', { name: 'Nhập & Ghép đáp án' }));
+    expect(screen.getByRole('tab', { name: 'Nhập & Ghép đáp án' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(headerPill);
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: 'Câu hỏi' })).toHaveAttribute('aria-selected', 'true');
+      expect(headerPill).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('location-search')).toHaveTextContent('?issue=__any__');
+    });
+    expect(screen.queryByText('Câu sạch hoàn chỉnh')).not.toBeInTheDocument();
+
+    // 4) Selecting via #issue-filter updates query param and sends issue_code=__any__ / cleared
+    await selectCustomOption(
+      screen.getByRole('combobox', { name: 'Lọc theo lỗi cần kiểm tra' }),
+      'Tất cả câu hỏi',
+    );
+    expect(await screen.findByText('Câu sạch hoàn chỉnh')).toBeInTheDocument();
+    expect(screen.getByTestId('location-search')).toHaveTextContent('');
+
+    await selectCustomOption(
+      screen.getByRole('combobox', { name: 'Lọc theo lỗi cần kiểm tra' }),
+      'Tất cả câu cần kiểm tra',
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('location-search')).toHaveTextContent('?issue=__any__');
+      expect(headerPill).toHaveAttribute('aria-pressed', 'true');
+    });
+    expect(screen.queryByText('Câu sạch hoàn chỉnh')).not.toBeInTheDocument();
+  });
+
+  test('supports __answered__ filter via #issue-filter dropdown and direct ?issue=__answered__ URL', async () => {
+    const bank: BankDetail = {
+      ...makeBank(),
+      question_count: 3,
+      issue_count: 2,
+    };
+    const qClean: QuestionDraft = {
+      ...makeQuestion(),
+      id: 'q-clean',
+      source_number: '1',
+      bank_position: 1,
+      stem: [{ text: 'Câu sạch đã có đáp án', bold: false, underline: false }],
+      issues: [],
+    };
+    const qMissing: QuestionDraft = {
+      ...makeQuestion(),
+      id: 'q-missing',
+      source_number: '2',
+      bank_position: 2,
+      stem: [{ text: 'Câu chưa có đáp án', bold: false, underline: false }],
+      correct_choice_id: null,
+      issues: [{ code: 'missing_answer', message: 'Question has no answer', question_id: 'q-missing' }],
+    };
+    const qFormatAnswered: QuestionDraft = {
+      ...makeQuestion(),
+      id: 'q-format-answered',
+      source_number: '3',
+      bank_position: 3,
+      stem: [{ text: 'Câu có đáp án cần kiểm tra định dạng', bold: false, underline: false }],
+      issues: [{ code: 'format_review', message: 'Check format', question_id: 'q-format-answered' }],
+    };
+    const allQuestions = [qClean, qMissing, qFormatAnswered];
+    const requestedIssueCodes: Array<string | null> = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+          return new Response(JSON.stringify(bank), { status: 200 });
+        }
+        if (url.pathname.endsWith(`/api/v1/banks/${BANK_ID}/questions`)) {
+          const issueCode = url.searchParams.get('issue_code');
+          requestedIssueCodes.push(issueCode);
+          const filtered =
+            issueCode === '__answered__'
+              ? allQuestions.filter((q) => q.correct_choice_id != null)
+              : issueCode === '__any__'
+                ? allQuestions.filter((q) => (q.issues ?? []).length > 0)
+                : issueCode
+                  ? allQuestions.filter((q) => (q.issues ?? []).some((i) => i.code === issueCode))
+                  : allQuestions;
+          return new Response(JSON.stringify({ items: filtered, total: filtered.length }), {
+            status: 200,
+          });
+        }
+        return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
+      }),
+    );
+
+    function LocationProbe() {
+      const location = useLocation();
+      return <output data-testid="location-search">{location.search}</output>;
+    }
+
+    // 1) Direct navigation to ?issue=__answered__
+    const { unmount } = render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}?issue=__answered__`]}>
+        <Routes>
+          <Route
+            path="/banks/:bankId"
+            element={
+              <>
+                <ReviewWorkspace />
+                <LocationProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Câu sạch đã có đáp án')).toBeInTheDocument();
+    expect(screen.getByText('Câu có đáp án cần kiểm tra định dạng')).toBeInTheDocument();
+    expect(screen.queryByText('Câu chưa có đáp án')).not.toBeInTheDocument();
+    expect(requestedIssueCodes).toContain('__answered__');
+    expect(screen.getByRole('combobox', { name: 'Lọc theo lỗi cần kiểm tra' })).toHaveTextContent(
+      'Đã có đáp án',
+    );
+    expect(screen.getByTestId('location-search')).toHaveTextContent('?issue=__answered__');
+    expect(screen.getByRole('button', { name: '2 câu cần kiểm tra' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+
+    unmount();
+    requestedIssueCodes.length = 0;
+
+    // 2) Selecting "Đã có đáp án" from unfiltered view syncs URL and sends issue_code=__answered__
+    render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}`]}>
+        <Routes>
+          <Route
+            path="/banks/:bankId"
+            element={
+              <>
+                <ReviewWorkspace />
+                <LocationProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Câu chưa có đáp án')).toBeInTheDocument();
+    await selectCustomOption(
+      screen.getByRole('combobox', { name: 'Lọc theo lỗi cần kiểm tra' }),
+      'Đã có đáp án',
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location-search')).toHaveTextContent('?issue=__answered__');
+      expect(requestedIssueCodes).toContain('__answered__');
+      expect(screen.queryByText('Câu chưa có đáp án')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('Câu sạch đã có đáp án')).toBeInTheDocument();
+    expect(screen.getByText('Câu có đáp án cần kiểm tra định dạng')).toBeInTheDocument();
+  });
+
+  test('passes answer_source_refs when opening source drawer from a question card', async () => {
+    const pdfSourceId = '55555555-5555-5555-5555-555555555599';
+    const bank: BankDetail = {
+      ...makeBank(),
+      question_count: 1,
+      issue_count: 0,
+      sources: [
+        {
+          id: pdfSourceId,
+          filename: 'de-va-dap-an.pdf',
+          role: 'questions',
+          kind: 'pdf',
+          sha256: 'pdf-sha',
+          size_bytes: 4096,
+          page_count: 15,
+        },
+      ],
+    };
+    const question: QuestionDraft = {
+      ...makeQuestion(),
+      source_number: '12',
+      source_refs: [{ document_id: pdfSourceId, page: 5, block_ids: [] }],
+      answer_source_refs: [{ document_id: pdfSourceId, page: 13, block_ids: [] }],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname.endsWith(`/api/v1/banks/${BANK_ID}`)) {
+          return new Response(JSON.stringify(bank), { status: 200 });
+        }
+        if (url.pathname.endsWith(`/api/v1/banks/${BANK_ID}/questions`)) {
+          return new Response(JSON.stringify({ items: [question], total: 1 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={[`/banks/${BANK_ID}`]}>
+        <Routes>
+          <Route path="/banks/:bankId" element={<ReviewWorkspace />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const card = (await screen.findByText('Tính giới hạn của 1/n khi n tiến tới vô cùng')).closest(
+      'article',
+    )!;
+    fireEvent.click(within(card).getByRole('button', { name: 'Đối chiếu nguồn' }));
+
+    const drawer = await screen.findByRole('dialog', { name: 'Đối chiếu nguồn gốc' });
+    const questionBtn = within(drawer).getByRole('button', { name: 'Câu hỏi (Trang 5)' });
+    const answerBtn = within(drawer).getByRole('button', { name: 'Đáp án (Trang 13)' });
+
+    expect(questionBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(answerBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(within(drawer).getByAltText('Trang 5 của de-va-dap-an.pdf')).toHaveAttribute(
+      'src',
+      expect.stringContaining(`/api/v1/sources/${pdfSourceId}/pages/5.png`),
+    );
+
+    fireEvent.click(answerBtn);
+    expect(questionBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(answerBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(within(drawer).getByAltText('Trang 13 của de-va-dap-an.pdf')).toHaveAttribute(
+      'src',
+      expect.stringContaining(`/api/v1/sources/${pdfSourceId}/pages/13.png`),
+    );
   });
 });

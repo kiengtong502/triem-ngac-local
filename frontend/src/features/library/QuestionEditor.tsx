@@ -439,7 +439,6 @@ function QuestionEditorSession({
               ? `Chỉnh sửa Câu ${effectiveNumber}`
               : 'Chỉnh sửa câu hỏi'}
           </h3>
-          <span className="field-hint tabular">Phiên bản {draft.revision}</span>
         </div>
 
         {!hideSaveAction && (

@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
@@ -79,6 +80,25 @@ const VALID_TABS: ReadonlySet<WorkspaceTab> = new Set([
 function parseTabParam(raw: string | null): WorkspaceTab | null {
   if (!raw) return null;
   return VALID_TABS.has(raw as WorkspaceTab) ? (raw as WorkspaceTab) : null;
+}
+
+const ISSUE_FILTER_OPTIONS = [
+  { value: '', label: 'Tất cả câu hỏi' },
+  { value: '__any__', label: 'Tất cả câu cần kiểm tra' },
+  { value: '__answered__', label: 'Đã có đáp án' },
+  { value: 'missing_answer', label: 'Chưa có đáp án' },
+  { value: 'format_review', label: 'Cần kiểm tra định dạng' },
+  { value: 'choice_count_warning', label: 'Cảnh báo số lựa chọn' },
+  { value: 'pdf_complex_math_suspected', label: 'Nghi có công thức toán khó đọc' },
+] as const;
+
+const VALID_ISSUE_FILTERS: ReadonlySet<string> = new Set(
+  ISSUE_FILTER_OPTIONS.map((option) => option.value).filter(Boolean),
+);
+
+function parseIssueParam(raw: string | null): string {
+  if (!raw) return '';
+  return VALID_ISSUE_FILTERS.has(raw) ? raw : '';
 }
 
 const PAGE_SIZE = 50;
@@ -204,6 +224,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
   const requestedReturnTo = parseSafeReturnTo(searchParams.get('returnTo'));
   const requestedTab = parseTabParam(searchParams.get('tab'));
   const requestedImportId = searchParams.get('importId') ?? '';
+  const requestedIssue = parseIssueParam(searchParams.get('issue'));
 
   const [bank, setBank] = useState<BankDetail | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -219,10 +240,11 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
   const [totalQuestions, setTotalQuestions] = useState(0);
   const [offset, setOffset] = useState(0);
   const [loadedQuestionsPageKey, setLoadedQuestionsPageKey] = useState(
-    () => `${bankId ?? ''}:::0`,
+    () => `${bankId ?? ''}::${requestedIssue}:0`,
   );
   const [chapterFilter, setChapterFilter] = useState<string>('');
-  const [issueFilter, setIssueFilter] = useState<string>('');
+  const [issueFilter, setIssueFilter] = useState<string>(requestedIssue);
+  const prevRequestedIssueRef = useRef<string>(requestedIssue);
   const [questionSearch, setQuestionSearch] = useState('');
   const questionSearchInputRef = useRef<HTMLInputElement>(null);
   const questionSearchWrapRef = useRef<HTMLDivElement>(null);
@@ -251,6 +273,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(requestedTab ?? 'editor');
   const [sourceOpen, setSourceOpen] = useState(false);
   const [sourceRefsOverride, setSourceRefsOverride] = useState<SourceRef[] | undefined>(undefined);
+  const [answerRefsOverride, setAnswerRefsOverride] = useState<SourceRef[] | undefined>(undefined);
 
   const [imagesOpen, setImagesOpen] = useState(false);
   const [imageJobs, setImageJobs] = useState<ImportStatus[]>([]);
@@ -419,6 +442,13 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
       setReturnToPath(requestedReturnTo);
     }
   }, [requestedReturnTo]);
+
+  useEffect(() => {
+    if (prevRequestedIssueRef.current === requestedIssue) return;
+    prevRequestedIssueRef.current = requestedIssue;
+    setIssueFilter(requestedIssue);
+    setOffset(0);
+  }, [requestedIssue]);
 
   // Ctrl+K / Cmd+K shortcut to focus question search
   useEffect(() => {
@@ -1163,6 +1193,39 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
     }
   }
 
+  function updateIssueFilter(
+    nextIssue: string,
+    options?: { switchToQuestionsTab?: boolean },
+  ) {
+    if (!mayDiscard() || structurePending) return;
+    const normalized = parseIssueParam(nextIssue);
+    const shouldSwitchToQuestions = Boolean(options?.switchToQuestionsTab);
+    if (shouldSwitchToQuestions && activeTab !== 'editor') {
+      setDrawerOpen(false);
+      setActiveTab('editor');
+    }
+    setIssueFilter(normalized);
+    setQuestionSuggestionsOpen(false);
+    setQuestionSuggestionIndex(-1);
+    pendingJumpRef.current = null;
+    setOffset(0);
+    prevRequestedIssueRef.current = normalized;
+
+    const next = new URLSearchParams(searchParams);
+    if (normalized) {
+      next.set('issue', normalized);
+    } else {
+      next.delete('issue');
+    }
+    if (shouldSwitchToQuestions) {
+      next.delete('tab');
+      next.delete('importId');
+    }
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+  }
+
   function handleSelectTab(nextTab: WorkspaceTab) {
     if (drawerOpen && !mayDiscard()) return;
     setDrawerOpen(false);
@@ -1377,6 +1440,7 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
 
   function openSourceForQuestion(q?: QuestionDraft | null) {
     setSourceRefsOverride(q?.source_refs);
+    setAnswerRefsOverride(q?.answer_source_refs);
     setSourceOpen(true);
   }
 
@@ -1504,9 +1568,26 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
         <div>
           <h1>{bank ? bank.title : 'Đang tải bộ câu hỏi…'}</h1>
           {bank && (
-            <div className="muted tabular">
-              {bank.question_count} câu · {bank.chapters.length} chương
-              {bank.issue_count > 0 ? ` · ${bank.issue_count} câu cần kiểm tra` : ''}
+            <div className="bank-head-meta muted tabular">
+              <span>
+                {bank.question_count} câu · {bank.chapters.length} chương
+              </span>
+              {bank.issue_count > 0 && (
+                <button
+                  type="button"
+                  className="badge badge-warn tabular bank-head-issue-pill"
+                  aria-pressed={issueFilter === '__any__'}
+                  disabled={structurePending}
+                  onClick={() =>
+                    updateIssueFilter(issueFilter === '__any__' ? '' : '__any__', {
+                      switchToQuestionsTab: true,
+                    })
+                  }
+                >
+                  <AlertTriangle size={12} strokeWidth={2} aria-hidden="true" />
+                  <span>{bank.issue_count} câu cần kiểm tra</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1879,21 +1960,8 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
                   className="select question-issue-select"
                   aria-label="Lọc theo lỗi cần kiểm tra"
                   value={issueFilter}
-                  onChange={(value) => {
-                    if (!mayDiscard() || structurePending) return;
-                    setIssueFilter(value);
-                    setQuestionSuggestionsOpen(false);
-                    setQuestionSuggestionIndex(-1);
-                    pendingJumpRef.current = null;
-                    setOffset(0);
-                  }}
-                  options={[
-                    { value: '', label: 'Tất cả câu hỏi' },
-                    { value: 'missing_answer', label: 'Chưa có đáp án' },
-                    { value: 'format_review', label: 'Cần kiểm tra định dạng' },
-                    { value: 'choice_count_warning', label: 'Cảnh báo số lựa chọn' },
-                    { value: 'pdf_complex_math_suspected', label: 'Nghi có công thức toán khó đọc' },
-                  ]}
+                  onChange={(value) => updateIssueFilter(value)}
+                  options={[...ISSUE_FILTER_OPTIONS]}
                 />
               </div>
 
@@ -2589,6 +2657,9 @@ export default function ReviewWorkspace({ bankId: propBankId }: { bankId?: strin
           <SourcePanel
             sources={bank?.sources ?? []}
             activeSourceRefs={sourceRefsOverride ?? selectedQuestion?.source_refs}
+            answerSourceRefs={sourceRefsOverride ? answerRefsOverride : selectedQuestion?.answer_source_refs}
+            bankId={bank?.id}
+            bankRevision={bank?.revision}
             onCloseMobile={() => setSourceOpen(false)}
           />
         </Modal>

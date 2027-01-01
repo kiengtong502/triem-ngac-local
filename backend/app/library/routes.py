@@ -11,7 +11,7 @@ from . import service
 from .models import Chapter, Question
 from .preview import build_clean_preview
 from .schemas import (BankDetail, BankSummary, CleanQuestion, CreateBank, CreateChapter, CreateQuestion,
-                      ErrorResponse, QuestionPage, RestructureRequest, RestructureResult,
+                      ErrorResponse, QuestionPage, RestructureRequest, RestructureResult, SourcePageLinks,
                       UpdateBank, UpdateChapter, UpdateQuestion, MoveRequest, QuestionPosition)
 
 router = APIRouter(prefix='/api/v1', responses={code: {'model': ErrorResponse} for code in (404, 409, 422)})
@@ -42,6 +42,12 @@ def create_bank(body: CreateBank, session: DB, user: CurrentUser):
 def bank(id: UUID, session: DB, user: CurrentUser):
     service.require_owned_bank(session, id, user.id)
     return service.get_bank(session, id)
+
+
+@router.get('/banks/{id}/source-page-links', response_model=SourcePageLinks)
+def source_page_links(id: UUID, session: DB, user: CurrentUser):
+    service.require_owned_bank(session, id, user.id)
+    return service.get_source_page_links(session, id)
 
 
 @router.delete('/banks/{id}', status_code=204, response_class=Response)
