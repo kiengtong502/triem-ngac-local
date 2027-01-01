@@ -21,6 +21,7 @@ from app.exams.models import Exam
 from app.library.models import Bank, Question
 from app.library.service import fail
 from app.system.runtime import RuntimeSessionMonitor
+from app.system.update_check import UpdateCheckResponse, check_for_update
 
 router = APIRouter(prefix="/api/v1/system")
 DB = Annotated[Session, Depends(get_session)]
@@ -159,3 +160,8 @@ async def runtime_session(request: Request):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.get("/update-check", response_model=UpdateCheckResponse)
+def update_check(force: bool = False) -> UpdateCheckResponse:
+    return check_for_update(force=force)

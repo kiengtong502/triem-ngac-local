@@ -193,7 +193,7 @@ function HomeFooter() {
             </div>
             <a
               className="home-footer-github"
-              href="https://github.com/kiengtong502/triem-ngac-web-app"
+              href="https://github.com/kiengtong502/triem-ngac-local"
             >
               GitHub
             </a>

@@ -7,6 +7,7 @@ import {
   House,
   LibraryBig,
   Plus,
+  RefreshCw,
   Settings,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -29,15 +30,24 @@ import type { components } from '../api/types';
 type BankDetail = components['schemas']['BankDetail'];
 type ExamDetail = components['schemas']['ExamDetail'];
 import {
+  DEFAULT_APP_VERSION,
   downloadDatabaseBackup,
   fetchSystemStorage,
+  fetchUpdateCheck,
   formatStorageBytes,
   type SystemStorageStatus,
+  type UpdateCheckResponse,
 } from '../api/system';
 import { useAuth } from '../features/auth/AuthContext';
 import { Brand } from './Brand';
 import BrandMark from './BrandMark';
 import ThemeToggle, { MoonIcon, SunIcon, toggleTheme, useTheme } from './ThemeToggle';
+import {
+  UpdateNotice,
+  clearUpdateDismissedInSession,
+  isUpdateDismissedInSession,
+  parseUpdateCheckResponse,
+} from './UpdateNotice';
 
 export { Brand };
 
@@ -435,6 +445,12 @@ export function AppLayout({
   const [storageError, setStorageError] = useState('');
   const [downloadingBackup, setDownloadingBackup] = useState(false);
   const [backupError, setBackupError] = useState('');
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResponse | null>(null);
+  const [updateVersion, setUpdateVersion] = useState<string>(DEFAULT_APP_VERSION);
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateStatusMessage, setUpdateStatusMessage] = useState('');
+  const [updateStatusTone, setUpdateStatusTone] = useState<'info' | 'ok' | 'warn'>('info');
   const [headerHidden, setHeaderHidden] = useState(false);
 
   const routeKey = location.pathname + location.search;
@@ -443,6 +459,8 @@ export function AppLayout({
     setPrevRouteKey(routeKey);
     setMenu(null);
     setBackupError('');
+    setUpdateStatusMessage('');
+    setUpdateStatusTone('info');
     setHeaderHidden(false);
   }
 
@@ -507,6 +525,8 @@ export function AppLayout({
   function toggleMenu(kind: MenuKind, source: MenuSource, event: ReactMouseEvent<HTMLButtonElement>) {
     const trigger = event.currentTarget;
     setBackupError('');
+    setUpdateStatusMessage('');
+    setUpdateStatusTone('info');
     setMenu((current) => {
       if (current && current.kind === kind && current.source === source) {
         return null;
@@ -539,6 +559,62 @@ export function AppLayout({
       active = false;
     };
   }, [menu?.kind, auth.setAuthMode]);
+
+  useEffect(() => {
+    if (mode !== 'app') return;
+    let active = true;
+    fetchUpdateCheck()
+      .then((raw) => {
+        if (!active) return;
+        const data = parseUpdateCheckResponse(raw);
+        if (!data) return;
+        setUpdateInfo(data);
+        setUpdateVersion(data.current_version);
+        if (data.update_available && data.latest_version) {
+          setDismissedUpdateVersion(
+            isUpdateDismissedInSession(data.latest_version) ? data.latest_version : null,
+          );
+        }
+      })
+      .catch(() => {
+        /* bỏ qua lỗi kiểm tra cập nhật khi offline hoặc server chưa hỗ trợ */
+      });
+    return () => {
+      active = false;
+    };
+  }, [mode]);
+
+  async function handleCheckUpdate() {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    setUpdateStatusMessage('');
+    setUpdateStatusTone('info');
+    try {
+      const raw = await fetchUpdateCheck({ force: true });
+      const data = parseUpdateCheckResponse(raw);
+      if (!data || data.checked_offline) {
+        setUpdateStatusTone('warn');
+        setUpdateStatusMessage('Không có kết nối mạng');
+        return;
+      }
+      setUpdateInfo(data);
+      setUpdateVersion(data.current_version);
+      if (data.update_available && data.latest_version) {
+        clearUpdateDismissedInSession(data.latest_version);
+        setDismissedUpdateVersion(null);
+        setUpdateStatusTone('ok');
+        setUpdateStatusMessage(`Có bản mới v${data.latest_version}`);
+      } else {
+        setUpdateStatusTone('info');
+        setUpdateStatusMessage('Đang dùng bản mới nhất');
+      }
+    } catch {
+      setUpdateStatusTone('warn');
+      setUpdateStatusMessage('Không có kết nối mạng');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
 
   async function handleDownloadBackup() {
     if (downloadingBackup) return;
@@ -711,7 +787,7 @@ export function AppLayout({
     if (menu.source === 'rail') {
       const rail = menu.trigger.closest('.rail')?.getBoundingClientRect();
       left = (rail ? rail.right : r.right) + 10;
-      top = menu.kind === 'settings' ? r.bottom - h : r.top;
+      top = menu.kind === 'settings' ? (rail ? rail.bottom : r.bottom) - h : r.top;
       origin = menu.kind === 'settings' ? '0 100%' : '0 12px';
     } else if (menu.source === 'bottom') {
       const bottomNav = menu.trigger.closest('.bottom-nav')?.getBoundingClientRect();
@@ -772,7 +848,17 @@ export function AppLayout({
     return () => {
       observer.disconnect();
     };
-  }, [menu, positionPopover, moveHighlight, storage, storageLoading, downloadingBackup, backupError]);
+  }, [
+    menu,
+    positionPopover,
+    moveHighlight,
+    storage,
+    storageLoading,
+    downloadingBackup,
+    backupError,
+    checkingUpdate,
+    updateStatusMessage,
+  ]);
 
   // Outside click, scroll, resize, Escape handling for Popover
   useEffect(() => {
@@ -1137,7 +1223,11 @@ export function AppLayout({
               moveHighlight(null);
             }
           }}
-          initial={{ opacity: 0, y: -6, scale: 0.97 }}
+          initial={{
+            opacity: 0,
+            y: menu.kind === 'settings' && menu.source === 'rail' ? 6 : -6,
+            scale: 0.97,
+          }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.16, ease: MOTION_EASE }}
         >
@@ -1228,6 +1318,38 @@ export function AppLayout({
                 </span>
               </button>
 
+              <button
+                type="button"
+                className="menu-item"
+                role="menuitem"
+                disabled={checkingUpdate}
+                onClick={handleCheckUpdate}
+                onFocus={(event) => moveHighlight(event.currentTarget)}
+                onPointerEnter={(event) => moveHighlight(event.currentTarget)}
+              >
+                <RefreshCw
+                  size={18}
+                  strokeWidth={1.75}
+                  className={checkingUpdate ? 'reload-icon-spin' : undefined}
+                  aria-hidden="true"
+                />
+                <span>
+                  {checkingUpdate ? 'Đang kiểm tra cập nhật…' : 'Kiểm tra cập nhật'}
+                  <small
+                    className={
+                      updateStatusTone === 'ok'
+                        ? 'settings-update-status is-ok'
+                        : updateStatusTone === 'warn'
+                          ? 'settings-update-status is-warn'
+                          : undefined
+                    }
+                    aria-live="polite"
+                  >
+                    {updateStatusMessage || `Phiên bản v${updateVersion}`}
+                  </small>
+                </span>
+              </button>
+
               {backupError && (
                 <p role="alert" className="error-inline settings-error">
                   {backupError}
@@ -1283,6 +1405,14 @@ export function AppLayout({
             </>
           )}
         </motion.div>
+      )}
+
+      {mode === 'app' && (
+        <UpdateNotice
+          info={updateInfo}
+          dismissedVersion={dismissedUpdateVersion}
+          onDismiss={(version) => setDismissedUpdateVersion(version)}
+        />
       )}
     </div>
   );

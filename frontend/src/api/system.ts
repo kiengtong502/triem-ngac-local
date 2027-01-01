@@ -1,5 +1,10 @@
 import { api, ApiError } from './client';
 import { apiUrl } from './baseUrl';
+import type { UpdateCheckResponse } from './types';
+
+export type { UpdateCheckResponse };
+
+export const DEFAULT_APP_VERSION = '0.1.0';
 
 export type AuthMode = 'local' | 'multi_user';
 
@@ -19,6 +24,11 @@ export const LOCAL_USER_EMAIL = 'local@triemngac.local';
 
 export function fetchSystemStorage(): Promise<SystemStorageStatus> {
   return api<SystemStorageStatus>('/api/v1/system/storage');
+}
+
+export function fetchUpdateCheck(options?: { force?: boolean }): Promise<UpdateCheckResponse> {
+  const query = options?.force ? '?force=true' : '';
+  return api<UpdateCheckResponse>(`/api/v1/system/update-check${query}`);
 }
 
 export function formatStorageBytes(bytes: number): string {

@@ -5981,3 +5981,12 @@ export interface operations {
         };
     };
 }
+
+export interface UpdateCheckResponse {
+    current_version: string;
+    latest_version: string | null;
+    update_available: boolean;
+    release_url: string | null;
+    installer_url: string | null;
+    checked_offline: boolean;
+}

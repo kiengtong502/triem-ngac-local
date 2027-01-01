@@ -16,7 +16,7 @@ Mặc định ứng dụng chạy ngoại tuyến tại `http://127.0.0.1:4306/`
 
 ### Cách 1: Bộ cài đặt Windows `.exe` (Khuyên dùng — không cần cài Python hay Node.js)
 
-Tải tệp **`TriemNgac-Setup-0.1.0.exe`** mới nhất tại trang [GitHub Releases](https://github.com/kiengtong502/triem-ngac-web-app/releases/latest):
+Tải tệp **`TriemNgac-Setup-0.1.0.exe`** mới nhất tại trang [GitHub Releases](https://github.com/kiengtong502/triem-ngac-local/releases/latest):
 
 1. Nhấp đúp `TriemNgac-Setup-0.1.0.exe` và bấm cài đặt như ứng dụng Windows bình thường (cài per-user vào `%LOCALAPPDATA%\Programs\TriemNgac`, không đòi quyền Admin).
 2. Mở **Triếm Ngặc** từ biểu tượng trên **Desktop** hoặc tìm `"Triếm Ngặc"` trong **Start Menu / Windows Search** — ứng dụng chạy nền không cửa sổ dòng lệnh và tự mở trên trình duyệt mặc định.
@@ -44,7 +44,7 @@ Yêu cầu: Windows 10/11, Python 3.12+ (trong `PATH`) và Node.js 20+ (khi cầ
 *Kiến trúc chạy cục bộ trên cổng `127.0.0.1:4306`: FastAPI phục vụ đồng thời React SPA và API `/api/v1`, còn Import Worker chạy nền đọc hàng đợi trên SQLite (`data/triem_ngac.db`) và lưu tệp nguồn, ảnh vào `DATA_DIR`.*
 
 ```text
-triem-ngac-web-app/
+triem-ngac-local/
 ├── backend/
 │   ├── app/
 │   │   ├── analytics/    # Thống kê theo đề, chương, câu hỏi

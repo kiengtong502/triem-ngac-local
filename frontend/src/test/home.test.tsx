@@ -42,7 +42,7 @@ it.each(['pending', 'rejected'])('renders public content while dependencies are 
   const footerLinks = within(footer).getAllByRole('link');
   expect(footerLinks).toHaveLength(1);
   expect(footerLinks[0]).toHaveAccessibleName('GitHub');
-  expect(footerLinks[0]).toHaveAttribute('href', 'https://github.com/kiengtong502/triem-ngac-web-app');
+  expect(footerLinks[0]).toHaveAttribute('href', 'https://github.com/kiengtong502/triem-ngac-local');
   expect(within(footer).queryByText('Sản phẩm')).not.toBeInTheDocument();
   expect(within(footer).queryByText('Tài liệu')).not.toBeInTheDocument();
   expect(within(footer).queryByText('Mã nguồn')).not.toBeInTheDocument();
