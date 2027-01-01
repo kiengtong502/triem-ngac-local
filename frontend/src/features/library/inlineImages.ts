@@ -9,7 +9,7 @@ export const DEFAULT_INLINE_IMAGE_SCALE = 100;
 export const MATH_FORMULA_ALT = 'Công thức toán học';
 
 const INLINE_IMAGE_TOKEN_SOURCE = '\\[\\[img:([A-Za-z0-9_-]+)(?:\\|(\\d+))?\\]\\]';
-const DISPLAY_INLINE_TOKEN_SOURCE = '\\[\\[\\s*(biểu\\s+thức|công\\s+thức|ảnh)\\s+(\\d+)\\s*\\]\\]';
+const DISPLAY_INLINE_TOKEN_SOURCE = '\\[\\[\\s*(img|biểu\\s+thức|công\\s+thức|ảnh)\\s+(\\d+)\\s*\\]\\]';
 
 export type InlineImageSegment =
   | { type: 'text'; value: string }
@@ -29,26 +29,14 @@ function normalizeDisplayKey(kind: string, index: number): string {
 
 export function buildInlineImageLabels(images?: ImageRef[] | null): InlineImageLabel[] {
   if (!images || images.length === 0) return [];
-  let formulaCount = 0;
-  let imageCount = 0;
-  return images.map((img) => {
-    if (img.alt.trim() === MATH_FORMULA_ALT) {
-      formulaCount += 1;
-      return {
-        assetId: img.asset_id,
-        badge: `Biểu thức ${formulaCount}`,
-        token: `[[biểu thức ${formulaCount}]]`,
-        kind: 'formula',
-        index: formulaCount,
-      };
-    }
-    imageCount += 1;
+  return images.map((img, idx) => {
+    const index = idx + 1;
     return {
       assetId: img.asset_id,
-      badge: `Ảnh ${imageCount}`,
-      token: `[[ảnh ${imageCount}]]`,
-      kind: 'image',
-      index: imageCount,
+      badge: `img ${index}`,
+      token: `[[img ${index}]]`,
+      kind: img.alt.trim() === MATH_FORMULA_ALT ? 'formula' : 'image',
+      index,
     };
   });
 }
@@ -92,12 +80,17 @@ export function fromDisplayInlineTokens(
   const labels = buildInlineImageLabels(images);
   if (labels.length === 0) return displayText;
   const byKey = new Map<string, InlineImageLabel>();
+  let formulaCount = 0;
+  let imageCount = 0;
   for (const label of labels) {
+    byKey.set(normalizeDisplayKey('img', label.index), label);
     if (label.kind === 'formula') {
-      byKey.set(normalizeDisplayKey('biểu thức', label.index), label);
-      byKey.set(normalizeDisplayKey('công thức', label.index), label);
+      formulaCount += 1;
+      byKey.set(normalizeDisplayKey('biểu thức', formulaCount), label);
+      byKey.set(normalizeDisplayKey('công thức', formulaCount), label);
     } else {
-      byKey.set(normalizeDisplayKey('ảnh', label.index), label);
+      imageCount += 1;
+      byKey.set(normalizeDisplayKey('ảnh', imageCount), label);
     }
   }
   const normalized = displayText.normalize('NFC');
@@ -348,9 +341,11 @@ function displayTokenRegex(displayToken: string): RegExp | null {
   if (!match) return null;
   const normalizedKind = match[1].toLocaleLowerCase('vi');
   const kindPattern =
-    normalizedKind.startsWith('biểu') || normalizedKind.startsWith('công')
-      ? '(?:biểu|công)\\s+thức'
-      : 'ảnh';
+    normalizedKind === 'img'
+      ? 'img'
+      : normalizedKind.startsWith('biểu') || normalizedKind.startsWith('công')
+        ? '(?:biểu|công)\\s+thức'
+        : 'ảnh';
   return new RegExp(`\\[\\[\\s*${kindPattern}\\s+0*${Number(match[2])}\\s*\\]\\]`, 'giu');
 }
 

@@ -137,9 +137,9 @@ test('toDisplayInlineTokens and fromDisplayInlineTokens map formula and image la
   ];
 
   expect(buildInlineImageLabels(images).map((l) => [l.badge, l.token])).toEqual([
-    ['Biểu thức 1', '[[biểu thức 1]]'],
-    ['Ảnh 1', '[[ảnh 1]]'],
-    ['Biểu thức 2', '[[biểu thức 2]]'],
+    ['img 1', '[[img 1]]'],
+    ['img 2', '[[img 2]]'],
+    ['img 3', '[[img 3]]'],
   ]);
 
   const canonical =
@@ -147,7 +147,7 @@ test('toDisplayInlineTokens and fromDisplayInlineTokens map formula and image la
 
   const { displayText, scales } = toDisplayInlineTokens(canonical, images);
   expect(displayText).toBe(
-    'Cho [[biểu thức 1]], hình [[ảnh 1]], công thức [[biểu thức 2]], cũ [[img:orphan-id|120]] với $x^2 + 1$ và $$\\int_0^1 x\\,dx$$.',
+    'Cho [[img 1]], hình [[img 2]], công thức [[img 3]], cũ [[img:orphan-id|120]] với $x^2 + 1$ và $$\\int_0^1 x\\,dx$$.',
   );
   expect(displayText).not.toContain('11111111-1111-1111-1111-111111111111');
   expect(displayText).not.toContain('|140');
@@ -163,24 +163,32 @@ test('toDisplayInlineTokens and fromDisplayInlineTokens map formula and image la
     'Cho [[img:11111111-1111-1111-1111-111111111111|140]], hình [[img:22222222-2222-2222-2222-222222222222]], công thức [[img:33333333-3333-3333-3333-333333333333]], cũ [[img:orphan-id|120]] với $x^2 + 1$ và $$\\int_0^1 x\\,dx$$.',
   );
 
-  // Case-insensitive manual typing (both biểu thức and legacy công thức) and unmatched display tokens.
-  const typed = 'Xem [[Biểu thức 1]], [[Công thức 2]] và [[ẢNH 1]] cùng [[ảnh 99]]';
+  // Case-insensitive manual typing (img plus legacy biểu thức / công thức / ảnh) and unmatched/canonical tokens.
+  const typed =
+    'Xem [[IMG 1]], [[Biểu thức 1]], [[Công thức 2]], [[ẢNH 1]], cũ [[img:11111111-1111-1111-1111-111111111111|120]], [[img 99]] và [[ảnh 99]]';
   expect(fromDisplayInlineTokens(typed, images, scales)).toBe(
-    'Xem [[img:11111111-1111-1111-1111-111111111111|140]], [[img:33333333-3333-3333-3333-333333333333]] và [[img:22222222-2222-2222-2222-222222222222]] cùng [[ảnh 99]]',
+    'Xem [[img:11111111-1111-1111-1111-111111111111|140]], [[img:11111111-1111-1111-1111-111111111111|140]], [[img:33333333-3333-3333-3333-333333333333]], [[img:22222222-2222-2222-2222-222222222222]], cũ [[img:11111111-1111-1111-1111-111111111111|120]], [[img 99]] và [[ảnh 99]]',
   );
 
   // Cursor mapping after a shortened display token points past the canonical UUID token.
   const shortCanonical = 'A [[img:11111111-1111-1111-1111-111111111111|140]] B';
   const shortDisplay = toDisplayInlineTokens(shortCanonical, images).displayText;
-  expect(shortDisplay).toBe('A [[biểu thức 1]] B');
+  expect(shortDisplay).toBe('A [[img 1]] B');
   expect(mapDisplayOffsetToCanonical(shortCanonical, images, shortDisplay.indexOf('B'))).toBe(
     shortCanonical.indexOf('B'),
   );
   expect(
-    mapDisplayOffsetToCanonical(shortCanonical, images, shortDisplay.indexOf('[[biểu') + 4),
+    mapDisplayOffsetToCanonical(shortCanonical, images, shortDisplay.indexOf('[[img') + 4),
   ).toBe(shortCanonical.indexOf(' B'));
 
-  // Removal cleans both canonical token and any leftover display token.
+  // Removal cleans canonical token and both new/legacy display tokens.
+  expect(
+    removeInlineImageTokens(
+      'Tính [[img 1]] với [[IMG 01]] và [[img:11111111-1111-1111-1111-111111111111|140]] x > 1.',
+      '11111111-1111-1111-1111-111111111111',
+      '[[img 1]]',
+    ),
+  ).toBe('Tính với và x > 1.');
   expect(
     removeInlineImageTokens(
       'Tính [[biểu thức 1]] với [[img:11111111-1111-1111-1111-111111111111|140]] x > 1.',
@@ -188,6 +196,14 @@ test('toDisplayInlineTokens and fromDisplayInlineTokens map formula and image la
       '[[biểu thức 1]]',
     ),
   ).toBe('Tính với x > 1.');
+  // Canonical token with colon is not removed when removing display token [[img 1]] for a different asset.
+  expect(
+    removeInlineImageTokens(
+      'Giữ [[img:11111111-1111-1111-1111-111111111111|140]] và [[img:orphan-id|120]], xóa [[img 1]].',
+      'other-asset-id',
+      '[[img 1]]',
+    ),
+  ).toBe('Giữ [[img:11111111-1111-1111-1111-111111111111|140]] và [[img:orphan-id|120]], xóa.');
 });
 
 test('QuestionEditor hides UUID and scale in textarea, matches ImageEditor badges 1-1, and renders live preview', () => {
@@ -221,7 +237,7 @@ test('QuestionEditor hides UUID and scale in textarea, matches ImageEditor badge
   );
 
   const stemTextarea = screen.getByLabelText('Nội dung câu hỏi') as HTMLTextAreaElement;
-  expect(stemTextarea).toHaveValue('Tính A = [[biểu thức 1]] với hình [[ảnh 1]] và $x > 1$.');
+  expect(stemTextarea).toHaveValue('Tính A = [[img 1]] với hình [[img 2]] và $x > 1$.');
   expect(screen.queryByText(/Hỗ trợ LaTeX:/)).not.toBeInTheDocument();
   expect(stemTextarea.value).not.toContain(formulaId);
   expect(stemTextarea.value).not.toContain(diagramId);
@@ -230,12 +246,12 @@ test('QuestionEditor hides UUID and scale in textarea, matches ImageEditor badge
 
   const stemGroup = screen.getByRole('group', { name: 'Ảnh câu hỏi' });
   fireEvent.click(within(stemGroup).getByRole('button', { name: 'Chỉnh sửa ảnh câu hỏi' }));
-  expect(within(stemGroup).getByText('Biểu thức 1')).toBeVisible();
-  expect(within(stemGroup).getByText('Ảnh 1')).toBeVisible();
+  expect(within(stemGroup).getByText('img 1')).toBeVisible();
+  expect(within(stemGroup).getByText('img 2')).toBeVisible();
 
   const preview = screen.getByRole('region', { name: 'Xem trước câu hỏi' });
   expect(preview.textContent).not.toContain('[[img:');
-  expect(preview.textContent).not.toContain('[[biểu thức 1]]');
+  expect(preview.textContent).not.toContain('[[img 1]]');
   expect(preview.querySelector('.math-inline .katex')).toBeTruthy();
   expect(
     within(preview).getByAltText('Công thức toán học').closest('.inline-question-image'),
@@ -291,10 +307,10 @@ test('QuestionEditor inserts short label at cursor, adjusts scale without exposi
   );
 
   const stemTextarea = screen.getByLabelText('Nội dung câu hỏi') as HTMLTextAreaElement;
-  const expectedBeforeInsert = 'Cho [[biểu thức 1]] và B = với x > 1.';
+  const expectedBeforeInsert = 'Cho [[img 1]] và B = với x > 1.';
   expect(stemTextarea).toHaveValue(expectedBeforeInsert);
 
-  // Place cursor right after "B = " in display coordinates (after the shortened [[biểu thức 1]] token).
+  // Place cursor right after "B = " in display coordinates (after the shortened [[img 1]] token).
   const cursorPos = expectedBeforeInsert.indexOf('với');
   stemTextarea.setSelectionRange(cursorPos, cursorPos);
 
@@ -302,13 +318,13 @@ test('QuestionEditor inserts short label at cursor, adjusts scale without exposi
   fireEvent.click(within(stemGroup).getByRole('button', { name: 'Chỉnh sửa ảnh câu hỏi' }));
   fireEvent.click(within(stemGroup).getByRole('button', { name: 'Chèn ảnh 2 giữa câu' }));
 
-  expect(stemTextarea).toHaveValue('Cho [[biểu thức 1]] và B = [[ảnh 1]] với x > 1.');
+  expect(stemTextarea).toHaveValue('Cho [[img 1]] và B = [[img 2]] với x > 1.');
   expect(stemTextarea.value).not.toContain('[[img:');
   expect(stemTextarea.value).not.toContain('|140');
 
   // Adjust scale via preset button "Lớn" (140%) and via slider (80%) without exposing |scale.
   fireEvent.click(within(stemGroup).getByRole('button', { name: 'Lớn (140%) cho ảnh 2' }));
-  expect(stemTextarea).toHaveValue('Cho [[biểu thức 1]] và B = [[ảnh 1]] với x > 1.');
+  expect(stemTextarea).toHaveValue('Cho [[img 1]] và B = [[img 2]] với x > 1.');
   expect(within(stemGroup).getAllByText('Kích thước: 140%')).toHaveLength(2);
 
   const preview = screen.getByRole('region', { name: 'Xem trước câu hỏi' });
@@ -318,7 +334,7 @@ test('QuestionEditor inserts short label at cursor, adjusts scale without exposi
 
   const slider = within(stemGroup).getByLabelText('Kích thước hiển thị ảnh 2');
   fireEvent.change(slider, { target: { value: '80' } });
-  expect(stemTextarea).toHaveValue('Cho [[biểu thức 1]] và B = [[ảnh 1]] với x > 1.');
+  expect(stemTextarea).toHaveValue('Cho [[img 1]] và B = [[img 2]] với x > 1.');
   expect(stemTextarea.value).not.toContain('|80');
   expect(
     within(preview).getByAltText('Hình minh họa').closest('.inline-question-image'),
@@ -326,17 +342,17 @@ test('QuestionEditor inserts short label at cursor, adjusts scale without exposi
 
   // Typing still preserves canonical tokens and scales.
   fireEvent.change(stemTextarea, {
-    target: { value: 'Cho [[biểu thức 1]] và B = [[ảnh 1]] với x > 2.' },
+    target: { value: 'Cho [[img 1]] và B = [[img 2]] với x > 2.' },
   });
 
   // Choice displays short label and keeps canonical scale on preset click.
   const choiceInput = screen.getByLabelText('Nội dung lựa chọn 1') as HTMLInputElement;
-  expect(choiceInput).toHaveValue('[[biểu thức 1]]');
+  expect(choiceInput).toHaveValue('[[img 1]]');
   const choiceGroup = screen.getByRole('group', { name: 'Ảnh lựa chọn 1' });
   fireEvent.click(within(choiceGroup).getByRole('button', { name: 'Chỉnh sửa ảnh lựa chọn 1' }));
-  expect(within(choiceGroup).getByText('Biểu thức 1')).toBeVisible();
+  expect(within(choiceGroup).getByText('img 1')).toBeVisible();
   fireEvent.click(within(choiceGroup).getByRole('button', { name: 'Nhỏ (75%) cho ảnh 1' }));
-  expect(choiceInput).toHaveValue('[[biểu thức 1]]');
+  expect(choiceInput).toHaveValue('[[img 1]]');
   expect(choiceInput.value).not.toContain('|75');
 
   const choicePreview = screen.getByRole('region', { name: 'Xem trước lựa chọn 1' });
@@ -352,10 +368,10 @@ test('QuestionEditor inserts short label at cursor, adjusts scale without exposi
   );
   expect(savedPayload.question.choices[0].content[0].text).toBe(`[[img:${choiceId1}|75]]`);
 
-  // Removing image cleans its short label from textarea, choice input, and subsequent save payload.
+  // Removing image cleans its short label and renumbers remaining images consecutively.
   fireEvent.click(within(stemGroup).getByRole('button', { name: 'Gỡ ảnh 1' }));
-  expect(stemTextarea).toHaveValue('Cho và B = [[ảnh 1]] với x > 2.');
-  expect(stemTextarea.value).not.toContain('[[biểu thức 1]]');
+  expect(stemTextarea).toHaveValue('Cho và B = [[img 1]] với x > 2.');
+  expect(stemTextarea.value).not.toContain('[[img 2]]');
   expect(stemTextarea.value).not.toContain(stemId1);
 
   fireEvent.click(within(choiceGroup).getByRole('button', { name: 'Gỡ ảnh 1' }));
@@ -438,7 +454,7 @@ test('QuestionEditor hides UUID in explanation, shows reference badges + live pr
 
   const explanationTextarea = screen.getByLabelText('Lời giải') as HTMLTextAreaElement;
   expect(explanationTextarea).toHaveValue(
-    'Ta có [[biểu thức 1]] và xem [[ảnh 1]] với $x > 0$.',
+    'Ta có [[img 1]] và xem [[img 2]] với $x > 0$.',
   );
   expect(explanationTextarea.value).not.toContain(expFormulaId);
   expect(explanationTextarea.value).not.toContain(sharedDiagramId);
@@ -446,12 +462,12 @@ test('QuestionEditor hides UUID in explanation, shows reference badges + live pr
   expect(explanationTextarea.value).not.toContain('|125');
 
   const legend = screen.getByRole('group', { name: 'Đối chiếu ảnh trong lời giải' });
-  expect(within(legend).getByText('Biểu thức 1')).toBeVisible();
-  expect(within(legend).getByText('Ảnh 1')).toBeVisible();
+  expect(within(legend).getByText('img 1')).toBeVisible();
+  expect(within(legend).getByText('img 2')).toBeVisible();
 
   const preview = screen.getByRole('region', { name: 'Xem trước lời giải' });
   expect(preview.textContent).not.toContain('[[img:');
-  expect(preview.textContent).not.toContain('[[biểu thức 1]]');
+  expect(preview.textContent).not.toContain('[[img 1]]');
   expect(preview.querySelector('.math-inline .katex')).toBeTruthy();
   expect(
     within(preview).getByAltText('Công thức toán học').closest('.inline-question-image'),
@@ -462,7 +478,7 @@ test('QuestionEditor hides UUID in explanation, shows reference badges + live pr
 
   // Editing text preserves canonical tokens and scale on PUT.
   fireEvent.change(explanationTextarea, {
-    target: { value: 'Ta có [[biểu thức 1]] và xem [[ảnh 1]] với $x > 2$.' },
+    target: { value: 'Ta có [[img 1]] và xem [[img 2]] với $x > 2$.' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
   await waitFor(() => expect(savedPayload).toBeDefined());
@@ -524,11 +540,11 @@ test('QuestionEditor supports uploading, resizing (50%-200% + presets), and remo
 
   // Open Ảnh lời giải and resize existing PDF-cropped formula via preset "Lớn" (140%) & slider (85%).
   fireEvent.click(within(expGroup).getByRole('button', { name: 'Chỉnh sửa ảnh lời giải' }));
-  expect(within(expGroup).getByText('Biểu thức 1')).toBeVisible();
-  expect(within(expGroup).getByText('Ảnh 1')).toBeVisible();
+  expect(within(expGroup).getByText('img 1')).toBeVisible();
+  expect(within(expGroup).getByText('img 2')).toBeVisible();
 
   fireEvent.click(within(expGroup).getByRole('button', { name: 'Lớn (140%) cho ảnh 1' }));
-  expect(explanationTextarea).toHaveValue('Ta có [[biểu thức 1]] và xem [[ảnh 1]].');
+  expect(explanationTextarea).toHaveValue('Ta có [[img 1]] và xem [[img 2]].');
   const preview = screen.getByRole('region', { name: 'Xem trước lời giải' });
   expect(
     within(preview).getByAltText('Công thức toán học').closest('.inline-question-image'),
@@ -546,7 +562,7 @@ test('QuestionEditor supports uploading, resizing (50%-200% + presets), and remo
     target: { files: [new File(['png'], 'solution.png', { type: 'image/png' })] },
   });
   await within(expGroup).findByText('Đã tải ảnh');
-  expect(explanationTextarea).toHaveValue('Ta có [[biểu thức 1]] và xem [[ảnh 1]]. [[biểu thức 2]]');
+  expect(explanationTextarea).toHaveValue('Ta có [[img 1]] và xem [[img 2]]. [[img 3]]');
   expect(explanationTextarea.value).not.toContain(uploadedExpId);
 
   // Resize newly uploaded explanation image with "Nhỏ" (75%) preset.
@@ -569,7 +585,7 @@ test('QuestionEditor supports uploading, resizing (50%-200% + presets), and remo
 
   // Remove the first PDF formula image from Lời giải and save again.
   fireEvent.click(within(expGroup).getByRole('button', { name: 'Gỡ ảnh 1' }));
-  expect(explanationTextarea).toHaveValue('Ta có và xem [[ảnh 1]]. [[biểu thức 1]]');
+  expect(explanationTextarea).toHaveValue('Ta có và xem [[img 1]]. [[img 2]]');
   expect(preview.querySelector(`[data-inline-image-id="${expFormulaId}"]`)).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
